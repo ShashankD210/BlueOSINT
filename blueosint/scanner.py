@@ -1,0 +1,532 @@
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from ipaddress import ip_address
+from urllib.parse import urlparse
+
+try:
+    import requests
+except ImportError:
+    print("Missing dependency: pip install requests --break-system-packages")
+    sys.exit(1)
+
+
+def parse_target(target):
+    """
+    Parse a target string that may be a domain, URL, or IP address.
+    Returns (kind, value) where kind is 'domain' or 'ip', and value is the
+    hostname/IP to scan.
+    """
+    target = target.strip()
+    if target.startswith(("http://", "https://")):
+        parsed = urlparse(target)
+        hostname = (parsed.hostname or parsed.path.split("/")[0]).lower()
+    else:
+        hostname = target.lower()
+
+    try:
+        ip_address(hostname)
+        return "ip", hostname
+    except ValueError:
+        return "domain", hostname
+
+
+# ---------------------------------------------------------------------------
+# Module 1: Subdomain enumeration via Certificate Transparency (crt.sh)
+# ---------------------------------------------------------------------------
+def enumerate_subdomains(domain, timeout=15):
+    """
+    Query crt.sh (public Certificate Transparency log aggregator) for
+    certificates issued to the domain, revealing subdomains that have
+    had TLS certs issued for them. Fully passive, no contact with target.
+    """
+    print(f"[*] Enumerating subdomains for {domain} via crt.sh ...")
+    url = f"https://crt.sh/?q=%25.{domain}&output=json"
+    subdomains = set()
+    try:
+        resp = requests.get(url, timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        for entry in data:
+            name_value = entry.get("name_value", "")
+            for name in name_value.split("\n"):
+                name = name.strip().lower()
+                if name.endswith(domain) and "*" not in name:
+                    subdomains.add(name)
+    except requests.exceptions.RequestException as e:
+        print(f"[!] crt.sh query failed: {e}")
+    except json.JSONDecodeError:
+        print("[!] crt.sh returned unparseable data (rate limited or empty).")
+
+    return sorted(subdomains)
+
+
+# ---------------------------------------------------------------------------
+# Module 2: DNS exposure check
+# ---------------------------------------------------------------------------
+def check_dns_exposure(domain):
+    """
+    Check DNS records relevant to security posture:
+    - A/AAAA: exposed hosts
+    - MX: mail infrastructure
+    - TXT: SPF record presence (anti-spoofing)
+    - NS: nameservers
+    - DMARC record presence (via _dmarc subdomain TXT)
+    """
+    print(f"[*] Checking DNS exposure for {domain} ...")
+    try:
+        import dns.resolver
+    except ImportError:
+        print("[!] dnspython not installed. Run: pip install dnspython --break-system-packages")
+        return {}
+
+    results = {}
+    record_types = ["A", "AAAA", "MX", "NS", "TXT"]
+    resolver = dns.resolver.Resolver()
+    resolver.timeout = 5
+    resolver.lifetime = 5
+
+    for rtype in record_types:
+        try:
+            answers = resolver.resolve(domain, rtype)
+            results[rtype] = [str(r) for r in answers]
+        except Exception:
+            results[rtype] = []
+
+    # SPF check (within TXT records)
+    spf_present = any("v=spf1" in txt.lower() for txt in results.get("TXT", []))
+    results["SPF_present"] = spf_present
+
+    # DMARC check
+    try:
+        dmarc_answers = resolver.resolve(f"_dmarc.{domain}", "TXT")
+        results["DMARC"] = [str(r) for r in dmarc_answers]
+        results["DMARC_present"] = True
+    except Exception:
+        results["DMARC"] = []
+        results["DMARC_present"] = False
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Module 3: Breach exposure check (Have I Been Pwned)
+# ---------------------------------------------------------------------------
+def check_breach_exposure(email, hibp_api_key, timeout=15):
+    """
+    Query the Have I Been Pwned API for known breaches involving an email
+    address. Requires the user's own HIBP API key (paid, self-service at
+    haveibeenpwned.com/API/Key). This checks exposure, it does not access
+    or dump any credential data.
+    """
+    print(f"[*] Checking breach exposure for {email} ...")
+    url = f"https://haveibeenpwned.com/api/v3/breachedaccount/{email}"
+    headers = {
+        "hibp-api-key": hibp_api_key,
+        "user-agent": "BlueTeam-OSINT-Tool"
+    }
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        if resp.status_code == 200:
+            return resp.json()
+        elif resp.status_code == 404:
+            return []  # no breaches found
+        elif resp.status_code == 401:
+            print("[!] HIBP API key invalid or missing.")
+            return None
+        elif resp.status_code == 429:
+            print("[!] Rate limited by HIBP. Wait and retry.")
+            return None
+        else:
+            print(f"[!] HIBP returned status {resp.status_code}")
+            return None
+    except requests.exceptions.RequestException as e:
+        print(f"[!] HIBP query failed: {e}")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Module 4: WHOIS summary
+# ---------------------------------------------------------------------------
+def check_whois(domain):
+    print(f"[*] Fetching WHOIS summary for {domain} ...")
+    try:
+        import whois
+    except ImportError:
+        print("[!] python-whois not installed. Run: pip install python-whois --break-system-packages")
+        return {}
+
+    try:
+        w = whois.whois(domain)
+        return {
+            "registrar": str(w.get("registrar")),
+            "creation_date": str(w.get("creation_date")),
+            "expiration_date": str(w.get("expiration_date")),
+            "name_servers": [str(ns) for ns in (w.get("name_servers") or [])],
+        }
+    except Exception as e:
+        print(f"[!] WHOIS lookup failed: {e}")
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# Module 5: Exposed hosts/services via Shodan
+# ---------------------------------------------------------------------------
+def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
+    """
+    Query Shodan for internet-facing hosts/services associated with the
+    domain or IP. Shodan indexes what's already publicly scannable - this reads
+    that index, it does not scan anything itself. Requires your own
+    Shodan API key.
+    """
+    print(f"[*] Checking Shodan for exposed services on {target} ...")
+    headers = {"Accept": "application/json"}
+    hosts = []
+    try:
+        if is_ip:
+            url = f"https://api.shodan.io/shodan/host/{target}"
+            params = {"key": shodan_api_key}
+            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            if resp.status_code == 401:
+                print("[!] Shodan API key invalid.")
+                return None
+            resp.raise_for_status()
+            data = resp.json()
+            for port_info in data.get("data", []):
+                hosts.append({
+                    "ip": data.get("ip_str") or target,
+                    "port": port_info.get("port"),
+                    "org": data.get("org"),
+                    "product": port_info.get("product"),
+                    "hostnames": data.get("hostnames", []),
+                })
+        else:
+            url = "https://api.shodan.io/shodan/host/search"
+            params = {"key": shodan_api_key, "query": f"hostname:{target}"}
+            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            if resp.status_code == 401:
+                print("[!] Shodan API key invalid.")
+                return None
+            resp.raise_for_status()
+            data = resp.json()
+            for match in data.get("matches", []):
+                hosts.append({
+                    "ip": match.get("ip_str"),
+                    "port": match.get("port"),
+                    "org": match.get("org"),
+                    "product": match.get("product"),
+                    "hostnames": match.get("hostnames", []),
+                })
+        return hosts
+    except requests.exceptions.RequestException as e:
+        print(f"[!] Shodan query failed: {e}")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Module 6: Leaked secrets on GitHub
+# ---------------------------------------------------------------------------
+def check_github_leaks(domain, github_token, timeout=15):
+    """
+    Search public GitHub code for the domain alongside common secret
+    keywords (password, api_key, secret, token) to spot accidentally
+    committed credentials referencing your org. Requires a GitHub
+    personal access token (no special scopes needed for public search).
+    """
+    print(f"[*] Searching GitHub for potential leaked secrets referencing {domain} ...")
+    url = "https://api.github.com/search/code"
+    headers = {
+        "Authorization": f"token {github_token}",
+        "Accept": "application/vnd.github+json",
+    }
+    keywords = ["password", "api_key", "secret", "token"]
+    findings = []
+    for kw in keywords:
+        query = f'"{domain}" {kw}'
+        try:
+            resp = requests.get(url, headers=headers, params={"q": query, "per_page": 5}, timeout=timeout)
+            if resp.status_code == 401:
+                print("[!] GitHub token invalid.")
+                return None
+            if resp.status_code == 403:
+                print("[!] GitHub rate limit hit, slowing down ...")
+                time.sleep(5)
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            for item in data.get("items", []):
+                findings.append({
+                    "keyword": kw,
+                    "repo": item.get("repository", {}).get("full_name"),
+                    "path": item.get("path"),
+                    "url": item.get("html_url"),
+                })
+            time.sleep(2)  # be polite to the search API's tight rate limit
+        except requests.exceptions.RequestException as e:
+            print(f"[!] GitHub search failed for '{kw}': {e}")
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Module 7: Typosquat detection
+# ---------------------------------------------------------------------------
+def generate_typosquats(domain):
+    """
+    Generate common typosquat permutations of a domain: adjacent-key typos,
+    character omission/duplication/transposition, and a few homoglyph/TLD
+    swaps. Returns candidate names for the caller to resolve.
+    """
+    if "." not in domain:
+        return []
+    name, _, tld = domain.partition(".")
+    candidates = set()
+
+    adjacent = {
+        'a': 'qs', 'b': 'vn', 'c': 'xv', 'd': 'sf', 'e': 'wr', 'f': 'dg',
+        'g': 'fh', 'h': 'gj', 'i': 'uo', 'j': 'hk', 'k': 'jl', 'l': 'k',
+        'm': 'n', 'n': 'bm', 'o': 'ip', 'p': 'o', 'q': 'wa', 'r': 'et',
+        's': 'ad', 't': 'ry', 'u': 'yi', 'v': 'cb', 'w': 'qe', 'x': 'zc',
+        'y': 'tu', 'z': 'x'
+    }
+
+    # omission
+    for i in range(len(name)):
+        candidates.add(name[:i] + name[i+1:])
+    # duplication
+    for i in range(len(name)):
+        candidates.add(name[:i] + name[i] + name[i:])
+    # transposition
+    for i in range(len(name) - 1):
+        candidates.add(name[:i] + name[i+1] + name[i] + name[i+2:])
+    # adjacent-key substitution
+    for i, ch in enumerate(name):
+        for sub in adjacent.get(ch, ""):
+            candidates.add(name[:i] + sub + name[i+1:])
+    # common TLD swaps
+    for alt_tld in ["net", "org", "co", "io", "info", "cc"]:
+        if alt_tld != tld:
+            candidates.add(name)  # placeholder, combined below
+
+    candidates.discard(name)
+    candidates.discard("")
+    full = {f"{c}.{tld}" for c in candidates}
+    for alt_tld in ["net", "org", "co", "io", "info", "cc"]:
+        if alt_tld != tld:
+            full.add(f"{name}.{alt_tld}")
+    return sorted(full)
+
+
+def check_typosquats(domain, limit=40):
+    """
+    Resolve a bounded set of typosquat candidates to see which are
+    registered (have a WHOIS record or resolve in DNS). Bounded by
+    `limit` to keep runtime and query volume reasonable.
+    """
+    print(f"[*] Checking typosquat candidates for {domain} ...")
+    try:
+        import dns.resolver
+    except ImportError:
+        print("[!] dnspython not installed; skipping typosquat resolution.")
+        return []
+
+    candidates = generate_typosquats(domain)[:limit]
+    resolver = dns.resolver.Resolver()
+    resolver.timeout = 3
+    resolver.lifetime = 3
+    registered = []
+    for cand in candidates:
+        try:
+            resolver.resolve(cand, "A")
+            registered.append(cand)
+        except Exception:
+            continue
+    return registered
+
+
+# ---------------------------------------------------------------------------
+# Module 8: TLS certificate check
+# ---------------------------------------------------------------------------
+def check_tls_certificate(domain, port=443, timeout=10):
+    """
+    Connect to the domain's own TLS endpoint and inspect the certificate
+    it presents: issuer, expiry, and whether the domain matches what the
+    cert was issued for. Passive from the target's point of view - this
+    is the same handshake any browser performs.
+    """
+    print(f"[*] Checking TLS certificate for {domain}:{port} ...")
+    import ssl
+    import socket
+    from datetime import datetime as dt
+
+    ctx = ssl.create_default_context()
+    try:
+        with socket.create_connection((domain, port), timeout=timeout) as sock:
+            with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
+                cert = ssock.getpeercert()
+        not_after = dt.strptime(cert["notAfter"], "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+        days_left = (not_after - dt.now(timezone.utc)).days
+        issuer = dict(x[0] for x in cert.get("issuer", []))
+        san = [v for k, v in cert.get("subjectAltName", []) if k == "DNS"]
+        return {
+            "issuer": issuer.get("organizationName") or issuer.get("commonName"),
+            "expires": cert["notAfter"],
+            "days_until_expiry": days_left,
+            "san_hostnames": san,
+            "hostname_covered": domain in san or f"*.{domain.split('.',1)[-1]}" in san,
+        }
+    except Exception as e:
+        print(f"[!] TLS check failed: {e}")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Module 9: Wayback Machine history
+# ---------------------------------------------------------------------------
+def check_wayback_history(domain, timeout=15):
+    """
+    Query the Internet Archive's Wayback Machine CDX API for how many
+    snapshots exist of the domain and its earliest/latest capture. Useful
+    for spotting old pages (staging sites, forgotten admin panels) that
+    may still be indexed even if no longer intentionally exposed.
+    """
+    print(f"[*] Checking Wayback Machine history for {domain} ...")
+    url = "http://web.archive.org/cdx/search/cdx"
+    params = {
+        "url": f"{domain}/*",
+        "output": "json",
+        "collapse": "urlkey",
+        "limit": 20,
+        "fl": "timestamp,original,statuscode",
+    }
+    try:
+        resp = requests.get(url, params=params, timeout=timeout)
+        resp.raise_for_status()
+        rows = resp.json()
+        if not rows or len(rows) < 2:
+            return {"snapshot_count": 0, "sample_urls": []}
+        header, data = rows[0], rows[1:]
+        return {
+            "snapshot_count": len(data),
+            "earliest": data[-1][0] if data else None,
+            "latest": data[0][0] if data else None,
+            "sample_urls": [row[1] for row in data[:10]],
+        }
+    except requests.exceptions.RequestException as e:
+        print(f"[!] Wayback query failed: {e}")
+        return None
+    except (json.JSONDecodeError, IndexError):
+        return {"snapshot_count": 0, "sample_urls": []}
+
+
+# ---------------------------------------------------------------------------
+# Module 10: IP reputation via AbuseIPDB
+# ---------------------------------------------------------------------------
+def check_ip_reputation(ips, abuseipdb_key, timeout=15):
+    """
+    Check AbuseIPDB's abuse-confidence score for a set of IPs (e.g. ones
+    discovered via DNS A records or Shodan). Helps flag if an IP your org
+    owns has been reported for abuse (often a sign of compromise) or if
+    infrastructure you're pointed at has a bad reputation. Requires your
+    own AbuseIPDB API key.
+    """
+    print(f"[*] Checking IP reputation for {len(ips)} address(es) via AbuseIPDB ...")
+    url = "https://api.abuseipdb.com/api/v2/check"
+    headers = {"Key": abuseipdb_key, "Accept": "application/json"}
+    results = []
+    for ip in ips:
+        try:
+            resp = requests.get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
+            if resp.status_code == 401:
+                print("[!] AbuseIPDB key invalid.")
+                return None
+            resp.raise_for_status()
+            data = resp.json().get("data", {})
+            results.append({
+                "ip": ip,
+                "abuse_score": data.get("abuseConfidenceScore"),
+                "country": data.get("countryCode"),
+                "isp": data.get("isp"),
+                "total_reports": data.get("totalReports"),
+            })
+            time.sleep(1)  # respect AbuseIPDB's rate limit
+        except requests.exceptions.RequestException as e:
+            print(f"[!] AbuseIPDB query failed for {ip}: {e}")
+    return results
+
+
+# ---------------------------------------------------------------------------
+# Module 11: VirusTotal intel
+# ---------------------------------------------------------------------------
+def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
+    """
+    Query VirusTotal's domain or IP report: vendor reputation score, category
+    tags, and count of detected malicious URLs/files historically
+    associated with the target. Useful both for checking your own
+    domain/IP reputation and for triaging a suspicious one. Requires your
+    own VirusTotal API key (free tier available, rate-limited).
+    """
+    if is_ip:
+        print(f"[*] Checking VirusTotal IP report for {target} ...")
+        url = f"https://www.virustotal.com/api/v3/ip_addresses/{target}"
+    else:
+        print(f"[*] Checking VirusTotal domain report for {target} ...")
+        url = f"https://www.virustotal.com/api/v3/domains/{target}"
+    headers = {"x-apikey": vt_api_key}
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        if resp.status_code == 401:
+            print("[!] VirusTotal API key invalid.")
+            return None
+        if resp.status_code == 404:
+            return {"found": False}
+        resp.raise_for_status()
+        attrs = resp.json().get("data", {}).get("attributes", {})
+        stats = attrs.get("last_analysis_stats", {})
+        result = {
+            "found": True,
+            "reputation": attrs.get("reputation"),
+            "malicious_votes": stats.get("malicious", 0),
+            "suspicious_votes": stats.get("suspicious", 0),
+            "harmless_votes": stats.get("harmless", 0),
+            "total_votes_reporting": sum(stats.values()) if stats else 0,
+        }
+        if not is_ip:
+            result["categories"] = attrs.get("categories", {})
+        return result
+    except requests.exceptions.RequestException as e:
+        print(f"[!] VirusTotal query failed: {e}")
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Module 12: Employee/phishing-surface footprint (search dorks, no scraping)
+# ---------------------------------------------------------------------------
+def generate_employee_recon_dorks(domain, company_name=None):
+    """
+    Build a set of search-engine dork queries a blue team analyst can run
+    manually (or via a licensed search API) to assess employee/phishing
+    exposure: exposed email address patterns, leaked documents, and
+    social-engineering-relevant public postings. This function does NOT
+    scrape LinkedIn or any platform directly - most platforms' ToS
+    prohibit automated scraping, and doing so isn't something this tool
+    performs. It only builds the query strings for a human to run.
+    """
+    print(f"[*] Building employee/phishing-surface recon queries for {domain} ...")
+    name = company_name or domain.split(".")[0]
+    dorks = [
+        f'site:{domain} filetype:pdf',
+        f'site:{domain} filetype:xlsx OR filetype:docx OR filetype:pptx',
+        f'"@{domain}" -site:{domain}',
+        f'site:pastebin.com "{domain}"',
+        f'site:linkedin.com/in "{name}"',
+        f'site:github.com "{domain}" password OR secret OR key',
+        f'intitle:"index of" "{domain}"',
+        f'"{name}" employee directory OR staff list',
+    ]
+    return {
+        "note": "Run these manually in a search engine, or via a licensed search API. "
+                "This tool does not automate scraping of search results or social platforms.",
+        "queries": dorks,
+    }

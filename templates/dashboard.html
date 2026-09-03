@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Recon Board</title>
+<style>
+  :root{
+    --ink:#e7ece9;
+    --dim:#8fa39a;
+    --bg:#0d1210;
+    --panel:#121915;
+    --line:#26332c;
+    --amber:#e0a458;
+    --green:#5fb98a;
+    --red:#d9705f;
+    --mono: "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+    --sans: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:var(--sans); padding:32px 24px 80px;
+    min-height:100vh;
+  }
+  .wrap{max-width:920px; margin:0 auto;}
+  .masthead{
+    display:flex; justify-content:space-between; align-items:flex-end;
+    border-bottom:1px solid var(--line); padding-bottom:18px; margin-bottom:28px;
+    flex-wrap:wrap; gap:12px;
+  }
+  .masthead h1{
+    font-family:var(--mono); font-size:22px; font-weight:600; margin:0;
+    letter-spacing:-0.01em;
+  }
+  .masthead .sub{color:var(--dim); font-size:13px; margin-top:4px;}
+  .status{font-family:var(--mono); font-size:12px; color:var(--dim); text-align:right;}
+  .status .dot{display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; position:relative; top:-1px;}
+
+  .loader{
+    background:var(--panel); border:1px solid var(--line); border-radius:6px;
+    padding:20px; margin-bottom:28px;
+  }
+  .loader p{margin:0 0 10px; color:var(--dim); font-size:13px; line-height:1.5;}
+  textarea{
+    width:100%; min-height:110px; background:var(--bg); color:var(--ink);
+    border:1px solid var(--line); border-radius:4px; padding:10px;
+    font-family:var(--mono); font-size:12px; resize:vertical;
+  }
+  .row{display:flex; gap:10px; margin-top:10px; flex-wrap:wrap; align-items:center;}
+  button{
+    background:var(--green); color:#0d1210; border:none; border-radius:4px;
+    padding:9px 16px; font-family:var(--sans); font-weight:600; font-size:13px;
+    cursor:pointer;
+  }
+  button.ghost{
+    background:transparent; color:var(--dim); border:1px solid var(--line);
+    font-weight:500;
+  }
+  button:hover{filter:brightness(1.08);}
+  input[type=file]{display:none;}
+  label.filebtn{
+    background:transparent; color:var(--dim); border:1px solid var(--line);
+    padding:9px 16px; border-radius:4px; font-size:13px; cursor:pointer;
+  }
+  .err{color:var(--red); font-size:12px; margin-top:8px; display:none;}
+
+  .grid{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:24px;}
+  .stat{
+    background:var(--panel); border:1px solid var(--line); border-radius:6px;
+    padding:16px;
+  }
+  .stat .n{font-family:var(--mono); font-size:26px; font-weight:600;}
+  .stat .l{color:var(--dim); font-size:11.5px; margin-top:4px;}
+  .stat.risk .n{color:var(--red);}
+  .stat.ok .n{color:var(--green);}
+
+  section{margin-bottom:22px;}
+  .sec-head{
+    display:flex; justify-content:space-between; align-items:baseline;
+    border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:10px;
+  }
+  .sec-head h2{font-size:14px; margin:0; font-weight:600;}
+  .sec-head .count{font-family:var(--mono); font-size:12px; color:var(--dim);}
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px;}
+  table{width:100%; border-collapse:collapse; font-size:13px;}
+  td, th{padding:8px 12px; text-align:left; border-bottom:1px solid var(--line);}
+  tr:last-child td{border-bottom:none;}
+  th{color:var(--dim); font-weight:500; font-size:11.5px;}
+  .mono{font-family:var(--mono); font-size:12.5px;}
+  .tag{
+    display:inline-block; font-family:var(--mono); font-size:11px;
+    padding:2px 7px; border-radius:3px; border:1px solid var(--line);
+  }
+  .tag.bad{color:var(--red); border-color:#5a2f28;}
+  .tag.good{color:var(--green); border-color:#294a37;}
+  .empty{color:var(--dim); font-size:13px; padding:16px; text-align:center;}
+  a{color:var(--amber); text-decoration:none;}
+  a:hover{text-decoration:underline;}
+  .risk-list{list-style:none; margin:0; padding:0;}
+  .risk-list li{
+    padding:9px 12px; font-size:13px; border-bottom:1px solid var(--line);
+    display:flex; gap:8px; align-items:baseline;
+  }
+  .risk-list li:last-child{border-bottom:none;}
+  .risk-list .bullet{color:var(--red); font-family:var(--mono);}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="masthead">
+    <div>
+      <h1>recon board</h1>
+      <div class="sub" id="domainLabel">no report loaded</div>
+    </div>
+    <div class="status" id="statusLabel"><span class="dot" style="background:var(--dim)"></span>awaiting data</div>
+  </div>
+
+  <div class="loader" id="loaderPanel">
+    <p>Paste the JSON output from <span class="mono">blueteam_osint.py --output report.json</span>, or load the file directly.</p>
+    <textarea id="jsonInput" placeholder='{"domain": "example.com", ...}'></textarea>
+    <div class="row">
+      <button id="renderBtn">Render report</button>
+      <label class="filebtn" for="fileInput">Load .json file</label>
+      <input type="file" id="fileInput" accept="application/json">
+      <button class="ghost" id="sampleBtn">Load sample</button>
+    </div>
+    <div class="err" id="errMsg"></div>
+  </div>
+
+  <div id="report" style="display:none;">
+    <div class="grid" id="statGrid"></div>
+
+    <section>
+      <div class="sec-head"><h2>posture flags</h2></div>
+      <div class="panel"><ul class="risk-list" id="riskList"></ul></div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>subdomains</h2><span class="count" id="subCount"></span></div>
+      <div class="panel" id="subPanel"></div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>dns records</h2></div>
+      <div class="panel" id="dnsPanel"></div>
+    </section>
+
+    <section id="breachSection" style="display:none;">
+      <div class="sec-head"><h2>breach exposure</h2><span class="count" id="breachCount"></span></div>
+      <div class="panel" id="breachPanel"></div>
+    </section>
+
+    <section id="shodanSection" style="display:none;">
+      <div class="sec-head"><h2>indexed services (shodan)</h2><span class="count" id="shodanCount"></span></div>
+      <div class="panel" id="shodanPanel"></div>
+    </section>
+
+    <section id="ghSection" style="display:none;">
+      <div class="sec-head"><h2>potential leaked secrets (github)</h2><span class="count" id="ghCount"></span></div>
+      <div class="panel" id="ghPanel"></div>
+    </section>
+
+    <section id="typoSection" style="display:none;">
+      <div class="sec-head"><h2>registered typosquats</h2><span class="count" id="typoCount"></span></div>
+      <div class="panel" id="typoPanel"></div>
+    </section>
+
+    <section id="tlsSection" style="display:none;">
+      <div class="sec-head"><h2>tls certificate</h2></div>
+      <div class="panel" id="tlsPanel"></div>
+    </section>
+
+    <section id="waybackSection" style="display:none;">
+      <div class="sec-head"><h2>wayback machine history</h2></div>
+      <div class="panel" id="waybackPanel"></div>
+    </section>
+
+    <section id="repSection" style="display:none;">
+      <div class="sec-head"><h2>ip reputation (abuseipdb)</h2><span class="count" id="repCount"></span></div>
+      <div class="panel" id="repPanel"></div>
+    </section>
+
+    <section id="vtSection" style="display:none;">
+      <div class="sec-head"><h2>virustotal reputation</h2></div>
+      <div class="panel" id="vtPanel"></div>
+    </section>
+
+    <section id="empSection" style="display:none;">
+      <div class="sec-head"><h2>employee / phishing-surface recon queries</h2><span class="count" id="empCount"></span></div>
+      <div class="panel" id="empPanel"></div>
+    </section>
+
+    <section id="diffSection" style="display:none;">
+      <div class="sec-head"><h2>changes vs previous report</h2></div>
+      <div class="panel" id="diffPanel"></div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>whois</h2></div>
+      <div class="panel" id="whoisPanel"></div>
+    </section>
+  </div>
+
+</div>
+
+<script>
+const sample = {
+  target: "example.com",
+  target_type: "domain",
+  generated_at: new Date().toISOString(),
+  subdomains: ["mail.example.com","dev.example.com","staging.example.com","vpn.example.com"],
+  dns: {
+    A: ["93.184.216.34"], AAAA: [], MX: ["10 mail.example.com"],
+    NS: ["ns1.example.com","ns2.example.com"], TXT: ["v=spf1 include:_spf.google.com ~all"],
+    SPF_present: true, DMARC: [], DMARC_present: false
+  },
+  whois: { registrar: "Example Registrar", creation_date: "1997-08-14", expiration_date: "2027-08-13", name_servers: ["ns1.example.com","ns2.example.com"] },
+  breach_check: { email: "admin@example.com", breaches: [{Name:"ExampleCorpLeak2021", BreachDate:"2021-03-02"}] },
+  shodan: [{ip:"93.184.216.34", port:22, product:"OpenSSH", hostnames:["dev.example.com"]}],
+  github_leaks: [{keyword:"api_key", repo:"someuser/old-script", path:"config.py", url:"https://github.com/someuser/old-script/blob/main/config.py"}],
+  typosquats: ["examp1e.com", "exampel.com", "examplee.net"],
+  tls: {issuer:"DigiCert Inc", expires:"Oct 15 12:00:00 2026 GMT", days_until_expiry:43, san_hostnames:["example.com","www.example.com"], hostname_covered:true},
+  wayback: {snapshot_count:14, earliest:"19981201000000", latest:"20260810000000", sample_urls:["http://example.com/old-admin/","http://example.com/staging/"]},
+  ip_reputation: [{ip:"93.184.216.34", abuse_score:0, country:"US", isp:"Edgecast Inc.", total_reports:0}],
+  virustotal: {found:true, reputation:2, categories:{"Forcepoint ThreatSeeker":"business"}, malicious_votes:0, suspicious_votes:0, harmless_votes:71, total_votes_reporting:71},
+  employee_recon: {note:"Run these manually in a search engine, or via a licensed search API.", queries:["site:example.com filetype:pdf","\"@example.com\" -site:example.com","site:linkedin.com/in \"Example Corp\""]}
+};
+
+function esc(s){
+  const d = document.createElement('div');
+  d.textContent = s == null ? '' : String(s);
+  return d.innerHTML;
+}
+
+function render(data){
+  document.getElementById('loaderPanel').style.display = 'none';
+  document.getElementById('report').style.display = 'block';
+  document.getElementById('domainLabel').textContent = data.target || data.domain || 'unknown target';
+  document.getElementById('statusLabel').innerHTML =
+    '<span class="dot" style="background:var(--green)"></span>report loaded' +
+    (data.generated_at ? ' · ' + new Date(data.generated_at).toUTCString() : '');
+
+  const subs = data.subdomains || [];
+  const dns = data.dns || {};
+  const whois = data.whois || {};
+  const breaches = (data.breach_check && data.breach_check.breaches) || [];
+  const shodan = data.shodan || [];
+  const ghLeaks = data.github_leaks || [];
+  const typosquats = data.typosquats || [];
+  const tls = data.tls || null;
+  const wayback = data.wayback || null;
+  const ipRep = data.ip_reputation || [];
+  const vt = data.virustotal || null;
+  const empRecon = data.employee_recon || null;
+
+  // stat grid
+  const stats = [
+    {n: subs.length, l:'subdomains discovered'},
+    {n: (dns.A||[]).length + (dns.AAAA||[]).length, l:'exposed A/AAAA hosts'},
+    {n: breaches.length, l:'breach hits', risk: breaches.length>0},
+    {n: shodan.length + ghLeaks.length, l:'shodan + github findings', risk:(shodan.length+ghLeaks.length)>0},
+  ];
+  document.getElementById('statGrid').innerHTML = stats.map(s =>
+    `<div class="stat ${s.risk ? 'risk':''}"><div class="n">${s.n}</div><div class="l">${esc(s.l)}</div></div>`
+  ).join('');
+
+  // risk flags
+  const risks = [];
+  if (dns.SPF_present === false) risks.push('No SPF record — domain can be spoofed in outbound email checks.');
+  if (dns.DMARC_present === false) risks.push('No DMARC record — spoofed mail using this domain won\u2019t be reported or rejected.');
+  if (breaches.length > 0) risks.push(`${breaches.length} known breach(es) found for the checked email address.`);
+  if (shodan.length > 0) risks.push(`${shodan.length} internet-facing service(s) indexed by Shodan.`);
+  if (ghLeaks.length > 0) risks.push(`${ghLeaks.length} public GitHub file(s) referencing this domain alongside secret-like keywords.`);
+  if (subs.length > 20) risks.push(`Large subdomain footprint (${subs.length}) — review for stale/forgotten hosts.`);
+  if (typosquats.length > 0) risks.push(`${typosquats.length} registered look-alike domain(s) found — possible phishing infrastructure.`);
+  if (tls && tls.days_until_expiry != null && tls.days_until_expiry < 30) risks.push(`TLS certificate expires in ${tls.days_until_expiry} day(s).`);
+  if (tls && tls.hostname_covered === false) risks.push('TLS certificate does not appear to cover this hostname.');
+  const badIps = ipRep.filter(r => (r.abuse_score||0) > 25);
+  if (badIps.length > 0) risks.push(`${badIps.length} IP(s) have an AbuseIPDB confidence score above 25.`);
+  if (vt && vt.found && vt.malicious_votes > 0) risks.push(`VirusTotal: ${vt.malicious_votes} vendor(s) flag this domain as malicious.`);
+  document.getElementById('riskList').innerHTML = risks.length
+    ? risks.map(r => `<li><span class="bullet">!</span> ${esc(r)}</li>`).join('')
+    : '<li style="color:var(--green)">No posture flags raised from available data.</li>';
+
+  // subdomains
+  document.getElementById('subCount').textContent = subs.length;
+  document.getElementById('subPanel').innerHTML = subs.length
+    ? `<table>${subs.map(s => `<tr><td class="mono">${esc(s)}</td></tr>`).join('')}</table>`
+    : '<div class="empty">none found</div>';
+
+  // dns
+  const dnsRows = ['A','AAAA','MX','NS','TXT'].map(t => {
+    const vals = dns[t] || [];
+    return `<tr><th style="width:70px">${t}</th><td class="mono">${vals.length ? vals.map(esc).join('<br>') : '<span style="color:var(--dim)">—</span>'}</td></tr>`;
+  }).join('');
+  const spfTag = dns.SPF_present ? '<span class="tag good">present</span>' : '<span class="tag bad">missing</span>';
+  const dmarcTag = dns.DMARC_present ? '<span class="tag good">present</span>' : '<span class="tag bad">missing</span>';
+  document.getElementById('dnsPanel').innerHTML =
+    `<table>${dnsRows}
+      <tr><th>SPF</th><td>${spfTag}</td></tr>
+      <tr><th>DMARC</th><td>${dmarcTag}</td></tr>
+    </table>`;
+
+  // breach
+  if (data.breach_check) {
+    document.getElementById('breachSection').style.display = 'block';
+    document.getElementById('breachCount').textContent = breaches.length;
+    document.getElementById('breachPanel').innerHTML = breaches.length
+      ? `<table><tr><th>breach</th><th>date</th></tr>${breaches.map(b =>
+          `<tr><td>${esc(b.Name)}</td><td class="mono">${esc(b.BreachDate)}</td></tr>`).join('')}</table>`
+      : `<div class="empty">no breaches found for ${esc(data.breach_check.email)}</div>`;
+  }
+
+  // shodan
+  if (data.shodan) {
+    document.getElementById('shodanSection').style.display = 'block';
+    document.getElementById('shodanCount').textContent = shodan.length;
+    document.getElementById('shodanPanel').innerHTML = shodan.length
+      ? `<table><tr><th>ip</th><th>port</th><th>product</th><th>hostnames</th></tr>${shodan.map(h =>
+          `<tr><td class="mono">${esc(h.ip)}</td><td class="mono">${esc(h.port)}</td><td>${esc(h.product)}</td><td class="mono">${(h.hostnames||[]).map(esc).join(', ')}</td></tr>`).join('')}</table>`
+      : '<div class="empty">no indexed services found</div>';
+  }
+
+  // github
+  if (data.github_leaks) {
+    document.getElementById('ghSection').style.display = 'block';
+    document.getElementById('ghCount').textContent = ghLeaks.length;
+    document.getElementById('ghPanel').innerHTML = ghLeaks.length
+      ? `<table><tr><th>keyword</th><th>repo / path</th></tr>${ghLeaks.map(g =>
+          `<tr><td class="mono">${esc(g.keyword)}</td><td><a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.repo)}/${esc(g.path)}</a></td></tr>`).join('')}</table>`
+      : '<div class="empty">no matches found</div>';
+  }
+
+  // typosquats
+  if (data.typosquats) {
+    document.getElementById('typoSection').style.display = 'block';
+    document.getElementById('typoCount').textContent = typosquats.length;
+    document.getElementById('typoPanel').innerHTML = typosquats.length
+      ? `<table>${typosquats.map(t => `<tr><td class="mono">${esc(t)}</td><td><span class="tag bad">registered</span></td></tr>`).join('')}</table>`
+      : '<div class="empty">no registered typosquat candidates found</div>';
+  }
+
+  // tls
+  if (data.tls !== undefined) {
+    document.getElementById('tlsSection').style.display = 'block';
+    if (tls) {
+      const expTag = tls.days_until_expiry < 30 ? '<span class="tag bad">' + tls.days_until_expiry + 'd left</span>' : '<span class="tag good">' + tls.days_until_expiry + 'd left</span>';
+      const covTag = tls.hostname_covered ? '<span class="tag good">covered</span>' : '<span class="tag bad">not covered</span>';
+      document.getElementById('tlsPanel').innerHTML = `<table>
+        <tr><th style="width:130px">issuer</th><td>${esc(tls.issuer)}</td></tr>
+        <tr><th>expires</th><td class="mono">${esc(tls.expires)} ${expTag}</td></tr>
+        <tr><th>hostname</th><td>${covTag}</td></tr>
+        <tr><th>SAN entries</th><td class="mono">${(tls.san_hostnames||[]).map(esc).join('<br>')}</td></tr>
+      </table>`;
+    } else {
+      document.getElementById('tlsPanel').innerHTML = '<div class="empty">TLS check failed or unavailable</div>';
+    }
+  }
+
+  // wayback
+  if (data.wayback !== undefined) {
+    document.getElementById('waybackSection').style.display = 'block';
+    if (wayback) {
+      document.getElementById('waybackPanel').innerHTML = `<table>
+        <tr><th style="width:130px">snapshots</th><td class="mono">${esc(wayback.snapshot_count)}</td></tr>
+        <tr><th>earliest</th><td class="mono">${esc(wayback.earliest || '—')}</td></tr>
+        <tr><th>latest</th><td class="mono">${esc(wayback.latest || '—')}</td></tr>
+        <tr><th>sample urls</th><td class="mono">${(wayback.sample_urls||[]).map(esc).join('<br>') || '—'}</td></tr>
+      </table>`;
+    } else {
+      document.getElementById('waybackPanel').innerHTML = '<div class="empty">no data available</div>';
+    }
+  }
+
+  // ip reputation
+  if (data.ip_reputation) {
+    document.getElementById('repSection').style.display = 'block';
+    document.getElementById('repCount').textContent = ipRep.length;
+    document.getElementById('repPanel').innerHTML = ipRep.length
+      ? `<table><tr><th>ip</th><th>score</th><th>country</th><th>isp</th><th>reports</th></tr>${ipRep.map(r => {
+          const scoreTag = (r.abuse_score||0) > 25 ? `<span class="tag bad">${r.abuse_score}</span>` : `<span class="tag good">${r.abuse_score}</span>`;
+          return `<tr><td class="mono">${esc(r.ip)}</td><td>${scoreTag}</td><td class="mono">${esc(r.country)}</td><td>${esc(r.isp)}</td><td class="mono">${esc(r.total_reports)}</td></tr>`;
+        }).join('')}</table>`
+      : '<div class="empty">no IPs checked</div>';
+  }
+
+  // virustotal
+  if (data.virustotal !== undefined) {
+    document.getElementById('vtSection').style.display = 'block';
+    if (vt && vt.found) {
+      const cats = Object.entries(vt.categories||{}).map(([k,v]) => `${k}: ${v}`).join('<br>');
+      document.getElementById('vtPanel').innerHTML = `<table>
+        <tr><th style="width:150px">reputation score</th><td class="mono">${esc(vt.reputation)}</td></tr>
+        <tr><th>malicious votes</th><td>${vt.malicious_votes > 0 ? `<span class="tag bad">${vt.malicious_votes}</span>` : `<span class="tag good">0</span>`}</td></tr>
+        <tr><th>suspicious votes</th><td class="mono">${esc(vt.suspicious_votes)}</td></tr>
+        <tr><th>harmless votes</th><td class="mono">${esc(vt.harmless_votes)}</td></tr>
+        <tr><th>categories</th><td>${cats || '—'}</td></tr>
+      </table>`;
+    } else {
+      document.getElementById('vtPanel').innerHTML = '<div class="empty">no VirusTotal data on file</div>';
+    }
+  }
+
+  // employee recon
+  if (empRecon) {
+    document.getElementById('empSection').style.display = 'block';
+    document.getElementById('empCount').textContent = (empRecon.queries||[]).length;
+    document.getElementById('empPanel').innerHTML =
+      `<div style="padding:10px 12px; color:var(--dim); font-size:12.5px; border-bottom:1px solid var(--line);">${esc(empRecon.note)}</div>` +
+      `<table>${(empRecon.queries||[]).map(q => `<tr><td class="mono">${esc(q)}</td></tr>`).join('')}</table>`;
+  }
+
+  // change diff
+  if (data.changes) {
+    const c = data.changes;
+    document.getElementById('diffSection').style.display = 'block';
+    const rows = [
+      ['new subdomains', c.new_subdomains],
+      ['new breaches', c.new_breaches],
+      ['new shodan services', c.new_shodan_services],
+      ['new github leaks', c.new_github_leaks],
+      ['new typosquats', c.new_typosquats],
+    ].filter(([,v]) => v && v.length);
+    document.getElementById('diffPanel').innerHTML = rows.length
+      ? `<table>${rows.map(([label, items]) => `<tr><th style="width:160px">${esc(label)}</th><td class="mono">${items.length} new</td></tr>`).join('')}</table>`
+      : '<div class="empty">no changes since previous report</div>';
+  }
+
+  // whois
+  document.getElementById('whoisPanel').innerHTML = `<table>
+    <tr><th style="width:130px">registrar</th><td>${esc(whois.registrar || '—')}</td></tr>
+    <tr><th>created</th><td class="mono">${esc(whois.creation_date || '—')}</td></tr>
+    <tr><th>expires</th><td class="mono">${esc(whois.expiration_date || '—')}</td></tr>
+    <tr><th>nameservers</th><td class="mono">${(whois.name_servers||[]).map(esc).join('<br>') || '—'}</td></tr>
+  </table>`;
+}
+
+function tryRender(text){
+  const errEl = document.getElementById('errMsg');
+  errEl.style.display = 'none';
+  try{
+    const data = JSON.parse(text);
+    render(data);
+  }catch(e){
+    errEl.textContent = 'Could not parse JSON: ' + e.message;
+    errEl.style.display = 'block';
+  }
+}
+
+document.getElementById('renderBtn').addEventListener('click', () => {
+  tryRender(document.getElementById('jsonInput').value);
+});
+
+document.getElementById('sampleBtn').addEventListener('click', () => {
+  render(sample);
+});
+
+document.getElementById('fileInput').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => tryRender(reader.result);
+  reader.readAsText(file);
+});
+</script>
+</body>
+</html>
