@@ -117,9 +117,11 @@ For cron/Task Scheduler:
 
 Only genuinely new findings trigger the webhook alert.
 
+
 ## API credentials and HTTP policy
 
-API credentials are read from environment variables and are never accepted as CLI arguments:
+API credentials are read from environment variables and are never accepted as CLI
+arguments:
 
 | Provider | Environment variable |
 | --- | --- |
@@ -130,35 +132,63 @@ API credentials are read from environment variables and are never accepted as CL
 | VirusTotal | `BLUEOSINT_VIRUSTOTAL_API_KEY` |
 | Webhook | `BLUEOSINT_WEBHOOK_URL` |
 
-The shared HTTP client uses finite timeouts, retries safe requests for transient failures and rate limits, and honors provider `Retry-After` headers. Tune it with `BLUEOSINT_HTTP_TIMEOUT`, `BLUEOSINT_HTTP_RETRIES`, and `BLUEOSINT_HTTP_BACKOFF`. POST webhooks are not automatically retried to avoid duplicate alerts. Webhook destinations must use HTTPS and must not include embedded URL credentials.
+The shared HTTP client uses finite timeouts, retries safe requests for transient
+failures and rate limits, and honors provider `Retry-After` headers. Tune it
+with `BLUEOSINT_HTTP_TIMEOUT`, `BLUEOSINT_HTTP_RETRIES`, and
+`BLUEOSINT_HTTP_BACKOFF`. POST webhooks are not automatically retried to avoid
+duplicate alerts. Webhook destinations must use HTTPS and must not include
+embedded URL credentials.
 
-Install for development with `python -m pip install -e '.[dev]'`. Run tests with `python -m unittest discover -s tests -v`. Dependency vulnerability auditing runs in GitHub Actions; Dependabot checks Python and Actions updates weekly.
+Install for development with `python -m pip install -e '.[dev]'`. Run tests
+with `python -m unittest discover -s tests -v`. Dependency vulnerability
+auditing runs in GitHub Actions; Dependabot checks Python and Actions updates
+weekly.
 
-The dashboard supports section filtering and JSON export. Its 0–100 risk score is a transparent heuristic based on available findings, not a formal security rating or substitute for analyst review.
+The dashboard supports section filtering and JSON export. Its 0–100 risk score
+is a transparent heuristic based on available findings, not a formal security
+rating or substitute for analyst review.
+
 
 ## Risk scoring, SARIF, and scan history
 
-The report includes a documented weighted heuristic in `risk_assessment`. Weights and severity thresholds live in `blueosint/risk.py`; the score is for analyst triage only and must not be interpreted as a compliance grade. The dashboard uses the same score when a report contains this assessment.
+The report includes a documented weighted heuristic in `risk_assessment`.
+Weights and severity thresholds live in `blueosint/risk.py`; the score is
+for analyst triage only and must not be interpreted as a compliance grade.
+The dashboard uses the same score when a report contains this assessment.
 
-Use `--sarif-output report.sarif` to export findings in SARIF 2.1.0 format for GitHub code scanning or other compatible tools. Use `--history scan-history.jsonl` to append one compact scan record per scan for trend analysis. Keep history files access-controlled because they may reveal asset names and exposure metadata.
+Use `--sarif-output report.sarif` to export findings in SARIF 2.1.0 format
+for GitHub code scanning or other compatible tools. Use `--history
+scan-history.jsonl` to append one compact JSON record per scan for trend
+analysis. Keep history files access-controlled because they may reveal asset
+names and exposure metadata.
 
-AbuseIPDB IP lookups support `--workers 1-8`. The default is sequential (`1`) to avoid unexpectedly exceeding provider rate limits; increase it only when your subscription and API limits allow concurrent requests.
+AbuseIPDB IP lookups support `--workers 1-8`. The default is sequential
+(`1`) to avoid unexpectedly exceeding provider rate limits; increase it only
+when your subscription and API limits allow concurrent requests.
 
-## GitHub releases and PyPI publishing
+## GitHub releases
 
-Push a version tag (for example, `git tag v0.3.0 && git push origin v0.3.0`) to build source and wheel distributions, attest their build provenance, and attach them to a GitHub Release.
+Create and push a version tag (for example, `git tag v0.3.0 && git push origin
+v0.3.0`) to trigger the release workflow. It builds source and wheel
+distributions and attaches them to a GitHub Release. Publishing to PyPI is
+intentionally not enabled until a trusted-publishing identity is configured.
 
-PyPI publishing is available as an explicit, manual opt-in after configuring Trusted Publishing on PyPI. To configure the publisher:
-
-1. On PyPI, open the `blueosint` project (or add a pending publisher if the project has not been created) and go to **Publishing**.
-2. Add a **GitHub** trusted publisher with owner `ShashankD210`, repository `BlueOSINT`, workflow filename `.github/workflows/release.yml`, and environment name `pypi`.
-3. In GitHub, ensure the repository allows GitHub Actions to use the `pypi` deployment environment. The workflow declares this environment and requests only the OIDC `id-token: write` permission in its PyPI publishing job.
-4. After the PyPI publisher is configured and the package metadata/version are ready, open **Actions → Build and publish GitHub release → Run workflow**, enter an existing release tag, and set **Publish to PyPI** to true.
-
-Normal tag pushes only publish GitHub Releases; they do not publish to PyPI. This prevents accidental public package releases before the owner explicitly opts in. No long-lived PyPI API token or GitHub secret is required. The workflow's GitHub Release upload is idempotent for manual reruns and replaces existing assets for the selected tag.
 
 ## CI, coverage, and release integrity
 
 Pull requests run the test suite across Python 3.11–3.13 and publish a branch coverage XML artifact for each interpreter. Coverage is currently informational; establish a minimum after observing a stable baseline rather than introducing a brittle threshold.
 
-Tagged releases receive a GitHub artifact build-provenance attestation for the wheel and source archive. Consumers can verify release provenance using GitHub's artifact attestation tooling.
+Tagged releases also receive a GitHub artifact build-provenance attestation for the wheel and source archive. Consumers can verify release provenance using GitHub's artifact attestation tooling. PyPI publishing remains opt-in until the matching trusted publisher is configured on PyPI.
+
+## PyPI Trusted Publishing (optional)
+
+Version tags (for example, `v0.3.0`) build source and wheel distributions, attest their build provenance, and attach them to a GitHub Release. Publishing to PyPI is a separate, manual opt-in so a normal tag push cannot accidentally publish a package publicly.
+
+Before enabling PyPI publishing, configure a trusted publisher on PyPI for the `blueosint` project (or create a pending publisher if the project does not exist yet):
+
+- Owner: `ShashankD210`
+- Repository: `BlueOSINT`
+- Workflow filename: `.github/workflows/release.yml`
+- GitHub Actions environment: `pypi`
+
+Then open **Actions → Build and publish GitHub release → Run workflow**, enter an existing release tag, and set **Publish to PyPI** to true. The publishing job uses GitHub OIDC and requests only `id-token: write`; no long-lived PyPI API token or GitHub secret is required. Normal tag pushes continue to publish only GitHub Releases. The GitHub Release asset upload is safe to repeat on manual reruns.
