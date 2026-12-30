@@ -144,6 +144,8 @@ def main():
         report["employee_recon"] = generate_employee_recon_dorks(target, args.company_name)
         print()
 
+    report["risk_assessment"] = assess_risk(report)
+
     # Print summary
     print("=" * 60)
     print(f"SUMMARY REPORT: {target}")
@@ -207,6 +209,9 @@ def main():
         print(f"Employee-recon search dorks generated: {len(report['employee_recon']['queries'])} (run manually, see report)")
     print("=" * 60)
 
+    print("Risk score: " + str(report["risk_assessment"]["score"]) + "/100 (" +
+          report["risk_assessment"]["severity"] + ")")
+
     if args.compare_previous:
         try:
             with open(args.compare_previous) as f:
@@ -236,6 +241,22 @@ def main():
 
     if args.html_output:
         generate_html_report(report, args.html_output)
+
+    if args.sarif_output:
+        write_sarif(report, args.sarif_output)
+        print(f"SARIF findings written to {args.sarif_output}")
+
+    if args.history:
+        history_entry = {
+            "target": target,
+            "generated_at": report["generated_at"],
+            "risk_score": report["risk_assessment"]["score"],
+            "severity": report["risk_assessment"]["severity"],
+            "finding_count": len(report["risk_assessment"]["signals"]),
+        }
+        with open(args.history, "a", encoding="utf-8") as history_file:
+            history_file.write(json.dumps(history_entry) + "\\n")
+        print(f"Scan history appended to {args.history}")
 
 
 if __name__ == "__main__":
