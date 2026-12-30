@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from .http_client import request_get
 from datetime import datetime, timezone
 from ipaddress import ip_address
@@ -455,40 +456,47 @@ def check_wayback_history(domain, timeout=15):
 # ---------------------------------------------------------------------------
 # Module 10: IP reputation via AbuseIPDB
 # ---------------------------------------------------------------------------
-def check_ip_reputation(ips, abuseipdb_key, timeout=15):
+def check_ip_reputation(ips, abuseipdb_key, timeout=15, max_workers=1):
+    """Check IP reputation with bounded, configurable concurrency.
+
+    The conservative default is sequential to respect provider rate limits.
+    Set max_workers explicitly only when your AbuseIPDB plan permits it.
     """
-    Check AbuseIPDB's abuse-confidence score for a set of IPs (e.g. ones
-    discovered via DNS A records or Shodan). Helps flag if an IP your org
-    owns has been reported for abuse (often a sign of compromise) or if
-    infrastructure you're pointed at has a bad reputation. Requires your
-    own AbuseIPDB API key.
-    """
-    print(f"[*] Checking IP reputation for {len(ips)} address(es) via AbuseIPDB ...")
+    if not 1 <= max_workers <= 8:
+        raise ValueError("max_workers must be between 1 and 8")
+    print(f"[*] Checking IP reputation for {len(ips)} address(es) via AbuseIPDB "
+          f"(workers={max_workers}) ...")
     url = "https://api.abuseipdb.com/api/v2/check"
     headers = {"Key": abuseipdb_key, "Accept": "application/json"}
-    results = []
-    for ip in ips:
+
+    def lookup(ip):
         try:
-            resp = request_get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
+            resp = request_get(url, headers=headers,
+                               params={"ipAddress": ip, "maxAgeInDays": 90},
+                               timeout=timeout)
             if resp.status_code == 401:
                 logging.error("AbuseIPDB rejected the configured API key")
                 return None
             resp.raise_for_status()
             data = resp.json().get("data", {})
-            results.append({
+            return {
                 "ip": ip,
                 "abuse_score": data.get("abuseConfidenceScore"),
                 "country": data.get("countryCode"),
                 "isp": data.get("isp"),
                 "total_reports": data.get("totalReports"),
-            })
-            time.sleep(1)  # respect AbuseIPDB's rate limit
-        except requests.exceptions.RequestException as e:
+            }
+        except requests.exceptions.RequestException:
             logging.exception("AbuseIPDB request failed for %s", ip)
-    return results
+            return None
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        results = list(executor.map(lookup, ips))
+    if any(result is None for result in results):
+        logging.warning("One or more AbuseIPDB lookups did not return a result")
+    return [result for result in results if result is not None]
 
 
-# ---------------------------------------------------------------------------
 # Module 11: VirusTotal intel
 # ---------------------------------------------------------------------------
 def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
