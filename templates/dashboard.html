@@ -130,6 +130,11 @@
 
   <div id="report" style="display:none;">
     <div class="grid" id="statGrid"></div>
+    <div class="row" style="margin:14px 0;gap:10px;flex-wrap:wrap;">
+      <input id="dashboardFilter" type="search" placeholder="Filter visible sections…" aria-label="Filter dashboard sections">
+      <button class="ghost" id="exportReportBtn">Export JSON</button>
+      <span id="riskScore" class="count" aria-live="polite"></span>
+    </div>
 
     <section>
       <div class="sec-head"><h2>posture flags</h2></div>
@@ -227,6 +232,8 @@ const sample = {
   employee_recon: {note:"Run these manually in a search engine, or via a licensed search API.", queries:["site:example.com filetype:pdf","\"@example.com\" -site:example.com","site:linkedin.com/in \"Example Corp\""]}
 };
 
+let currentReport = null;
+
 function esc(s){
   const d = document.createElement('div');
   d.textContent = s == null ? '' : String(s);
@@ -234,6 +241,11 @@ function esc(s){
 }
 
 function render(data){
+  currentReport = data;
+  const riskScore = calculateRiskScore(data);
+  const scoreEl = document.getElementById("riskScore");
+  if (scoreEl) scoreEl.textContent = `Risk score: ${riskScore}/100`;
+
   document.getElementById('loaderPanel').style.display = 'none';
   document.getElementById('report').style.display = 'block';
   document.getElementById('domainLabel').textContent = data.target || data.domain || 'unknown target';
@@ -436,6 +448,20 @@ function render(data){
   </table>`;
 }
 
+function calculateRiskScore(data){
+  const dns = data.dns || {}, tls = data.tls || {}, vt = data.virustotal || {};
+  let score = 0;
+  if (dns.SPF_present === false) score += 10;
+  if (dns.DMARC_present === false) score += 10;
+  score += Math.min(30, ((data.breach_check?.breaches || []).length) * 10);
+  score += Math.min(20, ((data.github_leaks || []).length) * 5);
+  score += Math.min(15, ((data.typosquats || []).length) * 3);
+  if (tls.days_until_expiry != null && tls.days_until_expiry < 30) score += 10;
+  if (tls.hostname_covered === false) score += 10;
+  if (vt.found && (vt.malicious_votes || 0) > 0) score += 15;
+  return Math.min(100, score);
+}
+
 function tryRender(text){
   const errEl = document.getElementById('errMsg');
   errEl.style.display = 'none';
@@ -447,6 +473,21 @@ function tryRender(text){
     errEl.style.display = 'block';
   }
 }
+
+document.getElementById('dashboardFilter').addEventListener('input', (event) => {
+  const query = event.target.value.toLowerCase();
+  document.querySelectorAll('#report section').forEach(section => {
+    section.style.display = !query || section.textContent.toLowerCase().includes(query) ? '' : 'none';
+  });
+});
+document.getElementById('exportReportBtn').addEventListener('click', () => {
+  if (!currentReport) return;
+  const blob = new Blob([JSON.stringify(currentReport, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = 'blueosint-report.json'; link.click();
+  URL.revokeObjectURL(url);
+});
 
 document.getElementById('renderBtn').addEventListener('click', () => {
   tryRender(document.getElementById('jsonInput').value);

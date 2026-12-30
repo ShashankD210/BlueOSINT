@@ -31,26 +31,33 @@ def main():
     )
     parser.add_argument("--domain", required=True, help="Your organization's domain, URL, or IP address, e.g. example.com, https://example.com, 93.184.216.34")
     parser.add_argument("--email", help="Email address to check for breach exposure")
-    parser.add_argument("--hibp-key", help="Have I Been Pwned API key (required for breach check)")
-    parser.add_argument("--shodan-key", help="Shodan API key (enables exposed-service check)")
-    parser.add_argument("--github-token", help="GitHub personal access token (enables leaked-secret search)")
-    parser.add_argument("--abuseipdb-key", help="AbuseIPDB API key (enables IP reputation check on discovered hosts)")
-    parser.add_argument("--vt-key", help="VirusTotal API key (enables domain/IP reputation check)")
     parser.add_argument("--company-name", help="Company display name (used for employee-recon dork generation)")
     parser.add_argument("--employee-recon", action="store_true", help="Generate employee/phishing-surface search dorks")
     parser.add_argument("--typosquat", action="store_true", help="Check for registered typosquat domains")
     parser.add_argument("--tls-check", action="store_true", help="Inspect the target's TLS certificate")
     parser.add_argument("--wayback", action="store_true", help="Check Wayback Machine snapshot history")
     parser.add_argument("--compare-previous", help="Path to a previous report.json to diff against")
-    parser.add_argument("--webhook", help="Webhook URL to POST an alert to if new findings appear (needs --compare-previous)")
+    parser.add_argument("--webhook", default=os.getenv("BLUEOSINT_WEBHOOK_URL"), help="Webhook URL (or set BLUEOSINT_WEBHOOK_URL)")
     parser.add_argument("--skip-subdomains", action="store_true", help="Skip subdomain enumeration")
     parser.add_argument("--skip-dns", action="store_true", help="Skip DNS exposure check")
     parser.add_argument("--skip-whois", action="store_true", help="Skip WHOIS lookup")
     parser.add_argument("--output", help="Write full JSON report to this file")
     parser.add_argument("--html-output", help="Write self-contained HTML report to this file")
+    parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
     args = parser.parse_args()
+    import logging
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    args.hibp_key = os.getenv("BLUEOSINT_HIBP_API_KEY")
+    args.shodan_key = os.getenv("BLUEOSINT_SHODAN_API_KEY")
+    args.github_token = os.getenv("BLUEOSINT_GITHUB_TOKEN")
+    args.abuseipdb_key = os.getenv("BLUEOSINT_ABUSEIPDB_API_KEY")
+    args.vt_key = os.getenv("BLUEOSINT_VIRUSTOTAL_API_KEY")
 
-    target_kind, target = parse_target(args.domain)
+    try:
+        target_kind, target = parse_target(args.domain)
+    except ValueError as exc:
+        parser.error(str(exc))
     print(f"[*] Target parsed as {target_kind}: {target}")
 
     report = {
@@ -81,7 +88,7 @@ def main():
 
     if args.email:
         if not args.hibp_key:
-            print("[!] --email given but --hibp-key missing; skipping breach check.\n")
+            print("[!] --email given but BLUEOSINT_HIBP_API_KEY missing; skipping breach check.\n")
         else:
             report["breach_check"] = {
                 "email": args.email,

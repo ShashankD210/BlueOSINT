@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "blueosint"
+version = "0.2.0"
+description = "Defensive passive OSINT exposure monitoring for authorized assets"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["requests>=2.31.0", "dnspython>=2.4.0", "python-whois>=0.8.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pip-audit>=2.7"]
+
+[project.scripts]
+blueosint = "blueosint.cli:main"
+
+[tool.setuptools]
+packages = ["blueosint"]
+
+[tool.setuptools.package-data]
+blueosint = ["templates/*.html"]

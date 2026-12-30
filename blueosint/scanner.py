@@ -2,6 +2,8 @@ import json
 import os
 import sys
 import time
+import logging
+from .http_client import request_get
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from urllib.parse import urlparse
@@ -15,22 +17,50 @@ except ImportError:
 
 def parse_target(target):
     """
-    Parse a target string that may be a domain, URL, or IP address.
-    Returns (kind, value) where kind is 'domain' or 'ip', and value is the
-    hostname/IP to scan.
+    Normalize and validate a domain, HTTP(S) URL, or IP address.
+    Returns (kind, value), where kind is 'domain' or 'ip'.
     """
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("target must be a non-empty domain, HTTP(S) URL, or IP address")
     target = target.strip()
-    if target.startswith(("http://", "https://")):
-        parsed = urlparse(target)
-        hostname = (parsed.hostname or parsed.path.split("/")[0]).lower()
-    else:
-        hostname = target.lower()
+    if any(ch.isspace() for ch in target):
+        raise ValueError("target must not contain whitespace")
 
+    if "://" in target:
+        parsed = urlparse(target)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError("only absolute HTTP(S) URLs are supported")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("URLs containing credentials are not supported")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("URL contains an invalid port") from exc
+        hostname = parsed.hostname or ""
+    else:
+        hostname = target
+
+    hostname = hostname.rstrip(".").lower()
     try:
-        ip_address(hostname)
-        return "ip", hostname
+        address = ip_address(hostname)
+        return "ip", str(address)
     except ValueError:
-        return "domain", hostname
+        pass
+    try:
+        hostname = hostname.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError("target contains an invalid internationalized domain") from exc
+    if len(hostname) > 253 or not hostname:
+        raise ValueError("domain name length is invalid")
+    labels = hostname.split(".")
+    if len(labels) < 2 or any(
+        not label or len(label) > 63
+        or not (label[0].isalnum() and label[-1].isalnum())
+        or any(not (ch.isalnum() or ch == "-") for ch in label)
+        for label in labels
+    ):
+        raise ValueError("target is not a valid fully-qualified domain name or IP address")
+    return "domain", hostname
 
 
 # ---------------------------------------------------------------------------
@@ -46,14 +76,14 @@ def enumerate_subdomains(domain, timeout=15):
     url = f"https://crt.sh/?q=%25.{domain}&output=json"
     subdomains = set()
     try:
-        resp = requests.get(url, timeout=timeout)
+        resp = request_get(url, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
         for entry in data:
             name_value = entry.get("name_value", "")
             for name in name_value.split("\n"):
                 name = name.strip().lower()
-                if name.endswith(domain) and "*" not in name:
+                if (name == domain or name.endswith("." + domain)) and "*" not in name:
                     subdomains.add(name)
     except requests.exceptions.RequestException as e:
         print(f"[!] crt.sh query failed: {e}")
@@ -128,7 +158,7 @@ def check_breach_exposure(email, hibp_api_key, timeout=15):
         "user-agent": "BlueTeam-OSINT-Tool"
     }
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = request_get(url, headers=headers, timeout=timeout)
         if resp.status_code == 200:
             return resp.json()
         elif resp.status_code == 404:
@@ -188,7 +218,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
         if is_ip:
             url = f"https://api.shodan.io/shodan/host/{target}"
             params = {"key": shodan_api_key}
-            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] Shodan API key invalid.")
                 return None
@@ -205,7 +235,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
         else:
             url = "https://api.shodan.io/shodan/host/search"
             params = {"key": shodan_api_key, "query": f"hostname:{target}"}
-            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] Shodan API key invalid.")
                 return None
@@ -246,7 +276,7 @@ def check_github_leaks(domain, github_token, timeout=15):
     for kw in keywords:
         query = f'"{domain}" {kw}'
         try:
-            resp = requests.get(url, headers=headers, params={"q": query, "per_page": 5}, timeout=timeout)
+            resp = request_get(url, headers=headers, params={"q": query, "per_page": 5}, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] GitHub token invalid.")
                 return None
@@ -401,7 +431,7 @@ def check_wayback_history(domain, timeout=15):
         "fl": "timestamp,original,statuscode",
     }
     try:
-        resp = requests.get(url, params=params, timeout=timeout)
+        resp = request_get(url, params=params, timeout=timeout)
         resp.raise_for_status()
         rows = resp.json()
         if not rows or len(rows) < 2:
@@ -437,7 +467,7 @@ def check_ip_reputation(ips, abuseipdb_key, timeout=15):
     results = []
     for ip in ips:
         try:
-            resp = requests.get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
+            resp = request_get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] AbuseIPDB key invalid.")
                 return None
@@ -475,7 +505,7 @@ def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
         url = f"https://www.virustotal.com/api/v3/domains/{target}"
     headers = {"x-apikey": vt_api_key}
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = request_get(url, headers=headers, timeout=timeout)
         if resp.status_code == 401:
             print("[!] VirusTotal API key invalid.")
             return None

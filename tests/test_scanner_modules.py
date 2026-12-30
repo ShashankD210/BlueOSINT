@@ -1,0 +1,85 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from blueosint import scanner
+
+
+class Response:
+    def __init__(self, status=200, payload=None):
+        self.status_code = status
+        self._payload = payload or {}
+        self.url = "https://provider.example/api"
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+            raise requests.HTTPError(f"status {self.status_code}")
+
+
+class ScannerModuleTests(unittest.TestCase):
+    @patch("blueosint.scanner.request_get")
+    def test_ct_enumeration_keeps_only_exact_domain_suffix(self, get):
+        get.return_value = Response(payload=[
+            {"name_value": "www.example.com\nexample.com\nexample.com.attacker.test\n*.example.com"}
+        ])
+        self.assertEqual(scanner.enumerate_subdomains("example.com"),
+                         ["example.com", "www.example.com"])
+
+    @patch("blueosint.scanner.request_get")
+    def test_hibp_404_means_no_breaches(self, get):
+        get.return_value = Response(status=404)
+        self.assertEqual(scanner.check_breach_exposure("a@example.com", "key"), [])
+
+    @patch("blueosint.scanner.request_get")
+    def test_shodan_domain_search_normalizes_matches(self, get):
+        get.return_value = Response(payload={"matches": [
+            {"ip_str": "203.0.113.4", "port": 443, "product": "nginx",
+             "hostnames": ["www.example.com"]}
+        ]})
+        result = scanner.check_shodan_exposure("example.com", "key")
+        self.assertEqual(result[0]["ip"], "203.0.113.4")
+        self.assertEqual(result[0]["port"], 443)
+
+    @patch("blueosint.scanner.time.sleep")
+    @patch("blueosint.scanner.request_get")
+    def test_github_search_collects_hits(self, get, sleep):
+        get.return_value = Response(payload={"items": [
+            {"repository": {"full_name": "org/repo"}, "path": "settings.py",
+             "html_url": "https://github.com/org/repo/blob/main/settings.py"}
+        ]})
+        result = scanner.check_github_leaks("example.com", "token")
+        self.assertEqual(len(result), 4)
+        self.assertEqual(result[0]["repo"], "org/repo")
+
+    @patch("blueosint.scanner.request_get")
+    def test_wayback_empty_result(self, get):
+        get.return_value = Response(payload=[["timestamp", "original", "statuscode"]])
+        self.assertEqual(scanner.check_wayback_history("example.com"),
+                         {"snapshot_count": 0, "sample_urls": []})
+
+    @patch("blueosint.scanner.time.sleep")
+    @patch("blueosint.scanner.request_get")
+    def test_abuseipdb_maps_response(self, get, sleep):
+        get.return_value = Response(payload={"data": {
+            "abuseConfidenceScore": 42, "totalReports": 7, "countryCode": "IN", "isp": "Example ISP"
+        }})
+        result = scanner.check_ip_reputation(["203.0.113.4"], "key")
+        self.assertEqual(result[0]["abuse_score"], 42)
+        self.assertEqual(result[0]["total_reports"], 7)
+
+    @patch("blueosint.scanner.request_get")
+    def test_virustotal_maps_response(self, get):
+        get.return_value = Response(payload={"data": {"attributes": {
+            "reputation": -3, "last_analysis_stats": {"malicious": 2, "suspicious": 1, "harmless": 8},
+            "categories": {"provider": "category"}
+        }}})
+        result = scanner.check_virustotal("example.com", "key")
+        self.assertTrue(result["found"])
+        self.assertEqual(result["malicious_votes"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
