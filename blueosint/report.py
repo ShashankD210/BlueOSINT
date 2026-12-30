@@ -76,6 +76,11 @@ def send_webhook_alert(webhook_url, domain, changes, timeout=10):
     webhooks accept this simple {"text": ...} shape; adapt as needed for
     other systems). Only called when diff_reports finds something new.
     """
+    from urllib.parse import urlparse
+    parsed = urlparse(webhook_url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        logging.error("Webhook URL must be an absolute HTTPS URL")
+        return False
     lines = [f"OSINT change alert for *{domain}*:"]
     if changes["new_subdomains"]:
         lines.append(f"- {len(changes['new_subdomains'])} new subdomain(s): {', '.join(changes['new_subdomains'][:10])}")
@@ -94,5 +99,7 @@ def send_webhook_alert(webhook_url, domain, changes, timeout=10):
         resp = request_post(webhook_url, json=payload, timeout=timeout)
         resp.raise_for_status()
         logging.info("Webhook alert sent")
+        return True
     except Exception as e:
         logging.exception("Webhook alert failed")
+        return False
