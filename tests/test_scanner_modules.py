@@ -43,6 +43,7 @@ class ScannerModuleTests(unittest.TestCase):
         self.assertEqual(result[0]["ip"], "203.0.113.4")
         self.assertEqual(result[0]["port"], 443)
 
+    @patch("blueosint.scanner.time.sleep")
     @patch("blueosint.scanner.request_get")
     def test_github_search_collects_hits(self, get):
         get.return_value = Response(payload={"items": [
