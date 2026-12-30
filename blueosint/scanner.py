@@ -158,7 +158,7 @@ def check_breach_exposure(email, hibp_api_key, timeout=15):
         "user-agent": "BlueTeam-OSINT-Tool"
     }
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = request_get(url, headers=headers, timeout=timeout)
         if resp.status_code == 200:
             return resp.json()
         elif resp.status_code == 404:
@@ -218,7 +218,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
         if is_ip:
             url = f"https://api.shodan.io/shodan/host/{target}"
             params = {"key": shodan_api_key}
-            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] Shodan API key invalid.")
                 return None
@@ -235,7 +235,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
         else:
             url = "https://api.shodan.io/shodan/host/search"
             params = {"key": shodan_api_key, "query": f"hostname:{target}"}
-            resp = requests.get(url, params=params, headers=headers, timeout=timeout)
+            resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] Shodan API key invalid.")
                 return None
@@ -276,7 +276,7 @@ def check_github_leaks(domain, github_token, timeout=15):
     for kw in keywords:
         query = f'"{domain}" {kw}'
         try:
-            resp = requests.get(url, headers=headers, params={"q": query, "per_page": 5}, timeout=timeout)
+            resp = request_get(url, headers=headers, params={"q": query, "per_page": 5}, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] GitHub token invalid.")
                 return None
@@ -431,7 +431,7 @@ def check_wayback_history(domain, timeout=15):
         "fl": "timestamp,original,statuscode",
     }
     try:
-        resp = requests.get(url, params=params, timeout=timeout)
+        resp = request_get(url, params=params, timeout=timeout)
         resp.raise_for_status()
         rows = resp.json()
         if not rows or len(rows) < 2:
@@ -467,7 +467,7 @@ def check_ip_reputation(ips, abuseipdb_key, timeout=15):
     results = []
     for ip in ips:
         try:
-            resp = requests.get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
+            resp = request_get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
             if resp.status_code == 401:
                 print("[!] AbuseIPDB key invalid.")
                 return None
@@ -505,7 +505,7 @@ def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
         url = f"https://www.virustotal.com/api/v3/domains/{target}"
     headers = {"x-apikey": vt_api_key}
     try:
-        resp = requests.get(url, headers=headers, timeout=timeout)
+        resp = request_get(url, headers=headers, timeout=timeout)
         if resp.status_code == 401:
             print("[!] VirusTotal API key invalid.")
             return None
