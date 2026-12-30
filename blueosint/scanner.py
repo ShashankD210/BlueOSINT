@@ -2,6 +2,8 @@ import json
 import os
 import sys
 import time
+import logging
+from .http_client import request_get
 from datetime import datetime, timezone
 from ipaddress import ip_address
 from urllib.parse import urlparse
@@ -74,7 +76,7 @@ def enumerate_subdomains(domain, timeout=15):
     url = f"https://crt.sh/?q=%25.{domain}&output=json"
     subdomains = set()
     try:
-        resp = requests.get(url, timeout=timeout)
+        resp = request_get(url, timeout=timeout)
         resp.raise_for_status()
         data = resp.json()
         for entry in data:
