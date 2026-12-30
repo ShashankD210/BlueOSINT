@@ -1,7 +1,7 @@
 name: Dependency security
 on:
   push:
-    branches: [main, "hardening/**", "maintenance/**"]
+    branches: [main, "hardening/**", "maintenance/**", "release/**"]
   pull_request:
   schedule:
     - cron: "17 5 * * 1"
