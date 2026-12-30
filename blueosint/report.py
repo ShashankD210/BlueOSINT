@@ -11,7 +11,7 @@ def generate_html_report(report, output_path):
     Embed the report JSON into osint_dashboard.html and write a self-contained
     HTML report that auto-renders on open.
     """
-    template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "templates", "dashboard.html")
+    template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "dashboard.html")
     try:
         with open(template_path, "r", encoding="utf-8") as f:
             html = f.read()
