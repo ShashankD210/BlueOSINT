@@ -20,4 +20,4 @@ blueosint = "blueosint.cli:main"
 packages = ["blueosint"]
 
 [tool.setuptools.package-data]
-blueosint = ["../templates/*.html"]
+blueosint = ["templates/*.html"]
