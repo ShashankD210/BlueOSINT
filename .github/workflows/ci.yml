@@ -2,7 +2,7 @@ name: Python checks
 
 on:
   push:
-    branches: [main, "hardening/**", "maintenance/**"]
+    branches: [main, "hardening/**", "maintenance/**", "release/**"]
   pull_request:
   workflow_dispatch:
 
