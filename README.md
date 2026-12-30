@@ -49,10 +49,10 @@ python -m pip install .
 blueosint --domain example.com
 
 # URL scan
-python3 blueteam_osint.py --domain https://example.com
+blueosint --domain https://example.com
 
 # IP address scan
-python3 blueteam_osint.py --domain 93.184.216.34
+blueosint --domain 93.184.216.34
 
 # With API keys
 BLUEOSINT_HIBP_API_KEY=YOUR_KEY blueosint --domain example.com --email user@example.com
@@ -62,7 +62,7 @@ BLUEOSINT_ABUSEIPDB_API_KEY=YOUR_KEY blueosint --domain example.com
 BLUEOSINT_VIRUSTOTAL_API_KEY=YOUR_KEY blueosint --domain example.com
 
 # Extra modules
-python3 blueteam_osint.py --domain example.com --typosquat --wayback --tls-check
+blueosint --domain example.com --typosquat --wayback --tls-check
 python3 blueteam_osint.py --domain example.com --company-name "Example Corp" --employee-recon
 
 # Generate both JSON and HTML reports
@@ -73,7 +73,7 @@ python3 blueteam_osint.py --domain example.com --typosquat --tls-check \
   --wayback \
   --output report.json --html-output report.html \
   --compare-previous report_prev.json \
-  --webhook $SLACK_WEBHOOK_URL
+  --webhook $BLUEOSINT_WEBHOOK_URL
 ```
 
 ## Modules
@@ -114,3 +114,33 @@ For cron/Task Scheduler:
 ```
 
 Only genuinely new findings trigger the webhook alert.
+
+
+## API credentials and HTTP policy
+
+API credentials are read from environment variables and are never accepted as CLI
+arguments:
+
+| Provider | Environment variable |
+| --- | --- |
+| Have I Been Pwned | `BLUEOSINT_HIBP_API_KEY` |
+| Shodan | `BLUEOSINT_SHODAN_API_KEY` |
+| GitHub | `BLUEOSINT_GITHUB_TOKEN` |
+| AbuseIPDB | `BLUEOSINT_ABUSEIPDB_API_KEY` |
+| VirusTotal | `BLUEOSINT_VIRUSTOTAL_API_KEY` |
+| Webhook | `BLUEOSINT_WEBHOOK_URL` |
+
+The shared HTTP client uses finite timeouts, retries safe requests for transient
+failures and rate limits, and honors provider `Retry-After` headers. Tune it
+with `BLUEOSINT_HTTP_TIMEOUT`, `BLUEOSINT_HTTP_RETRIES`, and
+`BLUEOSINT_HTTP_BACKOFF`. POST webhooks are not automatically retried to avoid
+duplicate alerts.
+
+Install for development with `python -m pip install -e '.[dev]'`. Run tests
+with `python -m unittest discover -s tests -v`. Dependency vulnerability
+auditing runs in GitHub Actions; Dependabot checks Python and Actions updates
+weekly.
+
+The dashboard supports section filtering and JSON export. Its 0–100 risk score
+is a transparent heuristic based on available findings, not a formal security
+rating or substitute for analyst review.
