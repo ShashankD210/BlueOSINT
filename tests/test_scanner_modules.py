@@ -45,7 +45,7 @@ class ScannerModuleTests(unittest.TestCase):
 
     @patch("blueosint.scanner.time.sleep")
     @patch("blueosint.scanner.request_get")
-    def test_github_search_collects_hits(self, get):
+    def test_github_search_collects_hits(self, get, sleep):
         get.return_value = Response(payload={"items": [
             {"repository": {"full_name": "org/repo"}, "path": "settings.py",
              "html_url": "https://github.com/org/repo/blob/main/settings.py"}
@@ -60,8 +60,9 @@ class ScannerModuleTests(unittest.TestCase):
         self.assertEqual(scanner.check_wayback_history("example.com"),
                          {"snapshot_count": 0, "sample_urls": []})
 
+    @patch("blueosint.scanner.time.sleep")
     @patch("blueosint.scanner.request_get")
-    def test_abuseipdb_maps_response(self, get):
+    def test_abuseipdb_maps_response(self, get, sleep):
         get.return_value = Response(payload={"data": {
             "abuseConfidenceScore": 42, "totalReports": 7, "countryCode": "IN", "isp": "Example ISP"
         }})
