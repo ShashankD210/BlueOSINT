@@ -16,16 +16,18 @@ Supports scanning:
 ```
 BlueOSINT/
 ├── blueosint/
-│   ├── __init__.py
-│   ├── cli.py            # argparse + main entry point
-│   ├── scanner.py        # all scan modules
-│   └── report.py         # HTML generation, diff, webhook
-├── templates/
-│   └── dashboard.html    # standalone HTML dashboard
-├── tests/
-│   └── __init__.py
-├── blueteam_osint.py     # thin CLI wrapper
-├── requirements.txt
+│   ├── cli.py            # CLI, scan orchestration and outputs
+│   ├── scanner.py        # passive provider integrations
+│   ├── http_client.py    # pooled HTTP, timeouts and retries
+│   ├── risk.py           # weighted risk model
+│   ├── sarif.py          # SARIF 2.1.0 export
+│   ├── report.py         # HTML generation, diff and webhook
+│   └── templates/
+│       └── dashboard.html
+├── tests/                # unit and mocked provider integration tests
+├── .github/workflows/    # CI, dependency audit, CodeQL and release
+├── blueteam_osint.py     # compatibility CLI wrapper
+├── pyproject.toml        # package metadata and dependencies
 └── README.md
 ```
 
@@ -170,3 +172,10 @@ Create and push a version tag (for example, `git tag v0.3.0 && git push origin
 v0.3.0`) to trigger the release workflow. It builds source and wheel
 distributions and attaches them to a GitHub Release. Publishing to PyPI is
 intentionally not enabled until a trusted-publishing identity is configured.
+
+
+## CI, coverage, and release integrity
+
+Pull requests run the test suite across Python 3.11–3.13 and publish a branch coverage XML artifact for each interpreter. Coverage is currently informational; establish a minimum after observing a stable baseline rather than introducing a brittle threshold.
+
+Tagged releases also receive a GitHub artifact build-provenance attestation for the wheel and source archive. Consumers can verify release provenance using GitHub's artifact attestation tooling. PyPI publishing remains opt-in until the matching trusted publisher is configured on PyPI.
