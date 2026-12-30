@@ -479,6 +479,7 @@ def check_ip_reputation(ips, abuseipdb_key, timeout=15, max_workers=1):
                 return None
             resp.raise_for_status()
             data = resp.json().get("data", {})
+            time.sleep(1)  # preserve per-worker pacing for provider rate limits
             return {
                 "ip": ip,
                 "abuse_score": data.get("abuseConfidenceScore"),
