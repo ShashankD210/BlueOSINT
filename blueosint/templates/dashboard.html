@@ -449,16 +449,20 @@ function render(data){
 }
 
 function calculateRiskScore(data){
+  if (data.risk_assessment && Number.isFinite(data.risk_assessment.score)) {
+    return Math.max(0, Math.min(100, data.risk_assessment.score));
+  }
   const dns = data.dns || {}, tls = data.tls || {}, vt = data.virustotal || {};
   let score = 0;
-  if (dns.SPF_present === false) score += 10;
-  if (dns.DMARC_present === false) score += 10;
-  score += Math.min(30, ((data.breach_check?.breaches || []).length) * 10);
+  if (dns.SPF_present === false) score += 8;
+  if (dns.DMARC_present === false) score += 12;
+  score += Math.min(24, ((data.breach_check?.breaches || []).length) * 8);
   score += Math.min(20, ((data.github_leaks || []).length) * 5);
-  score += Math.min(15, ((data.typosquats || []).length) * 3);
+  score += Math.min(12, ((data.typosquats || []).length) * 3);
   if (tls.days_until_expiry != null && tls.days_until_expiry < 30) score += 10;
-  if (tls.hostname_covered === false) score += 10;
-  if (vt.found && (vt.malicious_votes || 0) > 0) score += 15;
+  if (tls.hostname_covered === false) score += 15;
+  if (vt.found && (vt.malicious_votes || 0) > 0) score += 12;
+  score += Math.min(24, (data.ip_reputation || []).filter(r => (r.abuse_score || 0) > 25).length * 8);
   return Math.min(100, score);
 }
 

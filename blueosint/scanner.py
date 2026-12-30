@@ -3,6 +3,7 @@ import os
 import sys
 import time
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from .http_client import request_get
 from datetime import datetime, timezone
 from ipaddress import ip_address
@@ -86,9 +87,9 @@ def enumerate_subdomains(domain, timeout=15):
                 if (name == domain or name.endswith("." + domain)) and "*" not in name:
                     subdomains.add(name)
     except requests.exceptions.RequestException as e:
-        print(f"[!] crt.sh query failed: {e}")
+        logging.exception("Certificate Transparency lookup failed for %s", domain)
     except json.JSONDecodeError:
-        print("[!] crt.sh returned unparseable data (rate limited or empty).")
+        logging.warning("Certificate Transparency provider returned invalid JSON")
 
     return sorted(subdomains)
 
@@ -109,7 +110,7 @@ def check_dns_exposure(domain):
     try:
         import dns.resolver
     except ImportError:
-        print("[!] dnspython not installed. Run: pip install dnspython --break-system-packages")
+        logging.error("dnspython is not installed; DNS checks are unavailable")
         return {}
 
     results = {}
@@ -122,7 +123,8 @@ def check_dns_exposure(domain):
         try:
             answers = resolver.resolve(domain, rtype)
             results[rtype] = [str(r) for r in answers]
-        except Exception:
+        except Exception as exc:
+            logging.debug("DNS %s lookup returned no usable records for %s: %s", rtype, domain, exc)
             results[rtype] = []
 
     # SPF check (within TXT records)
@@ -134,7 +136,8 @@ def check_dns_exposure(domain):
         dmarc_answers = resolver.resolve(f"_dmarc.{domain}", "TXT")
         results["DMARC"] = [str(r) for r in dmarc_answers]
         results["DMARC_present"] = True
-    except Exception:
+    except Exception as exc:
+        logging.debug("DMARC lookup returned no usable records for %s: %s", domain, exc)
         results["DMARC"] = []
         results["DMARC_present"] = False
 
@@ -164,16 +167,16 @@ def check_breach_exposure(email, hibp_api_key, timeout=15):
         elif resp.status_code == 404:
             return []  # no breaches found
         elif resp.status_code == 401:
-            print("[!] HIBP API key invalid or missing.")
+            logging.error("Have I Been Pwned rejected the configured API key")
             return None
         elif resp.status_code == 429:
-            print("[!] Rate limited by HIBP. Wait and retry.")
+            logging.warning("Have I Been Pwned rate limit reached")
             return None
         else:
-            print(f"[!] HIBP returned status {resp.status_code}")
+            logging.error("Have I Been Pwned returned HTTP %s", resp.status_code)
             return None
     except requests.exceptions.RequestException as e:
-        print(f"[!] HIBP query failed: {e}")
+        logging.exception("Have I Been Pwned request failed")
         return None
 
 
@@ -185,7 +188,7 @@ def check_whois(domain):
     try:
         import whois
     except ImportError:
-        print("[!] python-whois not installed. Run: pip install python-whois --break-system-packages")
+        logging.error("python-whois is not installed; WHOIS checks are unavailable")
         return {}
 
     try:
@@ -196,8 +199,8 @@ def check_whois(domain):
             "expiration_date": str(w.get("expiration_date")),
             "name_servers": [str(ns) for ns in (w.get("name_servers") or [])],
         }
-    except Exception as e:
-        print(f"[!] WHOIS lookup failed: {e}")
+    except Exception:
+        logging.exception("WHOIS lookup failed for %s", domain)
         return {}
 
 
@@ -220,7 +223,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
             params = {"key": shodan_api_key}
             resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
-                print("[!] Shodan API key invalid.")
+                logging.error("Shodan rejected the configured API key")
                 return None
             resp.raise_for_status()
             data = resp.json()
@@ -237,7 +240,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
             params = {"key": shodan_api_key, "query": f"hostname:{target}"}
             resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
-                print("[!] Shodan API key invalid.")
+                logging.error("Shodan rejected the configured API key")
                 return None
             resp.raise_for_status()
             data = resp.json()
@@ -251,7 +254,7 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
                 })
         return hosts
     except requests.exceptions.RequestException as e:
-        print(f"[!] Shodan query failed: {e}")
+        logging.exception("Shodan request failed for %s", target)
         return None
 
 
@@ -278,10 +281,10 @@ def check_github_leaks(domain, github_token, timeout=15):
         try:
             resp = request_get(url, headers=headers, params={"q": query, "per_page": 5}, timeout=timeout)
             if resp.status_code == 401:
-                print("[!] GitHub token invalid.")
+                logging.error("GitHub rejected the configured token")
                 return None
             if resp.status_code == 403:
-                print("[!] GitHub rate limit hit, slowing down ...")
+                logging.warning("GitHub code-search rate limit reached")
                 time.sleep(5)
                 continue
             resp.raise_for_status()
@@ -295,7 +298,7 @@ def check_github_leaks(domain, github_token, timeout=15):
                 })
             time.sleep(2)  # be polite to the search API's tight rate limit
         except requests.exceptions.RequestException as e:
-            print(f"[!] GitHub search failed for '{kw}': {e}")
+            logging.exception("GitHub code search failed for keyword %s", kw)
     return findings
 
 
@@ -358,7 +361,7 @@ def check_typosquats(domain, limit=40):
     try:
         import dns.resolver
     except ImportError:
-        print("[!] dnspython not installed; skipping typosquat resolution.")
+        logging.error("dnspython is not installed; typosquat checks are unavailable")
         return []
 
     candidates = generate_typosquats(domain)[:limit]
@@ -406,8 +409,8 @@ def check_tls_certificate(domain, port=443, timeout=10):
             "san_hostnames": san,
             "hostname_covered": domain in san or f"*.{domain.split('.',1)[-1]}" in san,
         }
-    except Exception as e:
-        print(f"[!] TLS check failed: {e}")
+    except Exception:
+        logging.exception("TLS certificate check failed for %s:%s", domain, port)
         return None
 
 
@@ -422,7 +425,7 @@ def check_wayback_history(domain, timeout=15):
     may still be indexed even if no longer intentionally exposed.
     """
     print(f"[*] Checking Wayback Machine history for {domain} ...")
-    url = "http://web.archive.org/cdx/search/cdx"
+    url = "https://web.archive.org/cdx/search/cdx"
     params = {
         "url": f"{domain}/*",
         "output": "json",
@@ -444,7 +447,7 @@ def check_wayback_history(domain, timeout=15):
             "sample_urls": [row[1] for row in data[:10]],
         }
     except requests.exceptions.RequestException as e:
-        print(f"[!] Wayback query failed: {e}")
+        logging.exception("Wayback Machine request failed for %s", domain)
         return None
     except (json.JSONDecodeError, IndexError):
         return {"snapshot_count": 0, "sample_urls": []}
@@ -453,40 +456,48 @@ def check_wayback_history(domain, timeout=15):
 # ---------------------------------------------------------------------------
 # Module 10: IP reputation via AbuseIPDB
 # ---------------------------------------------------------------------------
-def check_ip_reputation(ips, abuseipdb_key, timeout=15):
+def check_ip_reputation(ips, abuseipdb_key, timeout=15, max_workers=1):
+    """Check IP reputation with bounded, configurable concurrency.
+
+    The conservative default is sequential to respect provider rate limits.
+    Set max_workers explicitly only when your AbuseIPDB plan permits it.
     """
-    Check AbuseIPDB's abuse-confidence score for a set of IPs (e.g. ones
-    discovered via DNS A records or Shodan). Helps flag if an IP your org
-    owns has been reported for abuse (often a sign of compromise) or if
-    infrastructure you're pointed at has a bad reputation. Requires your
-    own AbuseIPDB API key.
-    """
-    print(f"[*] Checking IP reputation for {len(ips)} address(es) via AbuseIPDB ...")
+    if not 1 <= max_workers <= 8:
+        raise ValueError("max_workers must be between 1 and 8")
+    print(f"[*] Checking IP reputation for {len(ips)} address(es) via AbuseIPDB "
+          f"(workers={max_workers}) ...")
     url = "https://api.abuseipdb.com/api/v2/check"
     headers = {"Key": abuseipdb_key, "Accept": "application/json"}
-    results = []
-    for ip in ips:
+
+    def lookup(ip):
         try:
-            resp = request_get(url, headers=headers, params={"ipAddress": ip, "maxAgeInDays": 90}, timeout=timeout)
+            resp = request_get(url, headers=headers,
+                               params={"ipAddress": ip, "maxAgeInDays": 90},
+                               timeout=timeout)
             if resp.status_code == 401:
-                print("[!] AbuseIPDB key invalid.")
+                logging.error("AbuseIPDB rejected the configured API key")
                 return None
             resp.raise_for_status()
             data = resp.json().get("data", {})
-            results.append({
+            time.sleep(1)  # preserve per-worker pacing for provider rate limits
+            return {
                 "ip": ip,
                 "abuse_score": data.get("abuseConfidenceScore"),
                 "country": data.get("countryCode"),
                 "isp": data.get("isp"),
                 "total_reports": data.get("totalReports"),
-            })
-            time.sleep(1)  # respect AbuseIPDB's rate limit
-        except requests.exceptions.RequestException as e:
-            print(f"[!] AbuseIPDB query failed for {ip}: {e}")
-    return results
+            }
+        except requests.exceptions.RequestException:
+            logging.exception("AbuseIPDB request failed for %s", ip)
+            return None
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        results = list(executor.map(lookup, ips))
+    if any(result is None for result in results):
+        logging.warning("One or more AbuseIPDB lookups did not return a result")
+    return [result for result in results if result is not None]
 
 
-# ---------------------------------------------------------------------------
 # Module 11: VirusTotal intel
 # ---------------------------------------------------------------------------
 def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
@@ -507,7 +518,7 @@ def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
     try:
         resp = request_get(url, headers=headers, timeout=timeout)
         if resp.status_code == 401:
-            print("[!] VirusTotal API key invalid.")
+            logging.error("VirusTotal rejected the configured API key")
             return None
         if resp.status_code == 404:
             return {"found": False}
@@ -526,7 +537,7 @@ def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
             result["categories"] = attrs.get("categories", {})
         return result
     except requests.exceptions.RequestException as e:
-        print(f"[!] VirusTotal query failed: {e}")
+        logging.exception("VirusTotal request failed for %s", target)
         return None
 
 
