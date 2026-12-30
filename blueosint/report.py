@@ -78,7 +78,8 @@ def send_webhook_alert(webhook_url, domain, changes, timeout=10):
     """
     from urllib.parse import urlparse
     parsed = urlparse(webhook_url)
-    if parsed.scheme != "https" or not parsed.netloc:
+    if (parsed.scheme != "https" or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None):
         logging.error("Webhook URL must be an absolute HTTPS URL")
         return False
     lines = [f"OSINT change alert for *{domain}*:"]
@@ -95,7 +96,6 @@ def send_webhook_alert(webhook_url, domain, changes, timeout=10):
 
     payload = {"text": "\n".join(lines)}
     try:
-        import requests
         resp = request_post(webhook_url, json=payload, timeout=timeout)
         resp.raise_for_status()
         logging.info("Webhook alert sent")
