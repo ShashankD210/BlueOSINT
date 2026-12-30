@@ -25,7 +25,7 @@ BlueOSINT/
 │   └── templates/
 │       └── dashboard.html
 ├── tests/                # unit and mocked provider integration tests
-├── .github/workflows/    # CI, dependency audit, CodeQL and release
+├── .github/workflows/    # CI, dependency audit and release
 ├── blueteam_osint.py     # compatibility CLI wrapper
 ├── pyproject.toml        # package metadata and dependencies
 └── README.md
@@ -166,16 +166,25 @@ AbuseIPDB IP lookups support `--workers 1-8`. The default is sequential
 (`1`) to avoid unexpectedly exceeding provider rate limits; increase it only
 when your subscription and API limits allow concurrent requests.
 
-## GitHub releases
-
-Create and push a version tag (for example, `git tag v0.3.0 && git push origin
-v0.3.0`) to trigger the release workflow. It builds source and wheel
-distributions and attaches them to a GitHub Release. Publishing to PyPI is
-intentionally not enabled until a trusted-publishing identity is configured.
 
 
 ## CI, coverage, and release integrity
 
-Pull requests run the test suite across Python 3.11–3.13 and publish a branch coverage XML artifact for each interpreter. Coverage is currently informational; establish a minimum after observing a stable baseline rather than introducing a brittle threshold.
+Pull requests run the test suite across Python 3.11–3.13, build source and wheel distributions, validate package metadata with `twine check`, and publish a branch coverage XML artifact for each interpreter. Coverage is currently informational; establish a minimum after observing a stable baseline rather than introducing a brittle threshold.
 
-Tagged releases also receive a GitHub artifact build-provenance attestation for the wheel and source archive. Consumers can verify release provenance using GitHub's artifact attestation tooling. PyPI publishing remains opt-in until the matching trusted publisher is configured on PyPI.
+Tagged releases receive a GitHub artifact build-provenance attestation for the wheel and source archive. Consumers can verify release provenance using GitHub's artifact attestation tooling.
+
+CodeQL scanning is managed by GitHub's repository-level default setup. This repository intentionally does not include a competing advanced-setup CodeQL workflow: GitHub rejects advanced SARIF uploads while default setup is enabled. Keep default setup enabled under **Settings → Code security → Code scanning** to retain automatic security analysis.
+
+## PyPI Trusted Publishing (optional)
+
+Version tags (for example, `v0.3.0`) build source and wheel distributions, attest their build provenance, and attach them to a GitHub Release. Publishing to PyPI is a separate, manual opt-in so a normal tag push cannot accidentally publish a package publicly.
+
+Before enabling PyPI publishing, configure a trusted publisher on PyPI for the `blueosint` project (or create a pending publisher if the project does not exist yet):
+
+- Owner: `ShashankD210`
+- Repository: `BlueOSINT`
+- Workflow filename: `.github/workflows/release.yml`
+- GitHub Actions environment: `pypi`
+
+Then, in GitHub **Settings → Environments**, create or review the `pypi` environment and add required reviewers (ideally a maintainer who is not the workflow initiator) and deployment branch/tag restrictions appropriate to your release policy. This provides a human approval gate before publishing. Open **Actions → Build and publish GitHub release → Run workflow**, enter an existing semantic-version tag such as `v0.3.0`, and set **Publish to PyPI** to true. The workflow validates that the selected ref is a version tag and uses GitHub OIDC; only the publishing job receives `id-token: write`. The build job receives the separate permissions needed to create the GitHub Release and provenance attestation. No long-lived PyPI API token or GitHub secret is required. Normal tag pushes continue to publish only GitHub Releases. The GitHub Release asset upload is safe to repeat on manual reruns.
