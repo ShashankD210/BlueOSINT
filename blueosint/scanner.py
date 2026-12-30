@@ -15,22 +15,50 @@ except ImportError:
 
 def parse_target(target):
     """
-    Parse a target string that may be a domain, URL, or IP address.
-    Returns (kind, value) where kind is 'domain' or 'ip', and value is the
-    hostname/IP to scan.
+    Normalize and validate a domain, HTTP(S) URL, or IP address.
+    Returns (kind, value), where kind is 'domain' or 'ip'.
     """
+    if not isinstance(target, str) or not target.strip():
+        raise ValueError("target must be a non-empty domain, HTTP(S) URL, or IP address")
     target = target.strip()
-    if target.startswith(("http://", "https://")):
-        parsed = urlparse(target)
-        hostname = (parsed.hostname or parsed.path.split("/")[0]).lower()
-    else:
-        hostname = target.lower()
+    if any(ch.isspace() for ch in target):
+        raise ValueError("target must not contain whitespace")
 
+    if "://" in target:
+        parsed = urlparse(target)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            raise ValueError("only absolute HTTP(S) URLs are supported")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("URLs containing credentials are not supported")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("URL contains an invalid port") from exc
+        hostname = parsed.hostname or ""
+    else:
+        hostname = target
+
+    hostname = hostname.rstrip(".").lower()
     try:
-        ip_address(hostname)
-        return "ip", hostname
+        address = ip_address(hostname)
+        return "ip", str(address)
     except ValueError:
-        return "domain", hostname
+        pass
+    try:
+        hostname = hostname.encode("idna").decode("ascii")
+    except UnicodeError as exc:
+        raise ValueError("target contains an invalid internationalized domain") from exc
+    if len(hostname) > 253 or not hostname:
+        raise ValueError("domain name length is invalid")
+    labels = hostname.split(".")
+    if len(labels) < 2 or any(
+        not label or len(label) > 63
+        or not (label[0].isalnum() and label[-1].isalnum())
+        or any(not (ch.isalnum() or ch == "-") for ch in label)
+        for label in labels
+    ):
+        raise ValueError("target is not a valid fully-qualified domain name or IP address")
+    return "domain", hostname
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +81,7 @@ def enumerate_subdomains(domain, timeout=15):
             name_value = entry.get("name_value", "")
             for name in name_value.split("\n"):
                 name = name.strip().lower()
-                if name.endswith(domain) and "*" not in name:
+                if (name == domain or name.endswith("." + domain)) and "*" not in name:
                     subdomains.add(name)
     except requests.exceptions.RequestException as e:
         print(f"[!] crt.sh query failed: {e}")

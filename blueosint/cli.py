@@ -50,7 +50,10 @@ def main():
     parser.add_argument("--html-output", help="Write self-contained HTML report to this file")
     args = parser.parse_args()
 
-    target_kind, target = parse_target(args.domain)
+    try:
+        target_kind, target = parse_target(args.domain)
+    except ValueError as exc:
+        parser.error(str(exc))
     print(f"[*] Target parsed as {target_kind}: {target}")
 
     report = {

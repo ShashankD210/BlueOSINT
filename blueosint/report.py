@@ -17,7 +17,7 @@ def generate_html_report(report, output_path):
         print(f"[!] Could not read dashboard template: {e}")
         return
 
-    payload = "const payload = " + json.dumps(report, ensure_ascii=False, default=str) + ";\n"
+    payload = "const payload = " + json.dumps(report, ensure_ascii=False, default=str).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") + ";\n"
     html = html.replace("const sample = {", payload + "// sample replaced by report payload\n// const sample = {")
     html = html.replace("document.getElementById('sampleBtn').addEventListener('click', () => {\n  render(sample);\n});", "")
     html = html.replace("document.getElementById('renderBtn').addEventListener('click', () => {\n  tryRender(document.getElementById('jsonInput').value);\n});", "window.addEventListener('DOMContentLoaded', () => render(payload));")

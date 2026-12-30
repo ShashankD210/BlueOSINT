@@ -1,21 +1,25 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+BlueOSINT is maintained on the default branch. Security fixes are applied to
+the latest source revision; older snapshots may not receive fixes.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
+Please report suspected vulnerabilities privately through
+[GitHub's private vulnerability reporting](https://github.com/ShashankD210/BlueOSINT/security/advisories/new)
+when available, or contact the repository owner through their GitHub profile.
 
-Use this section to tell people how to report a vulnerability.
+Include the affected version or commit, impact, reproduction steps, and any
+suggested mitigation. Avoid publishing exploit details or sensitive data in
+a public issue before a fix is available.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Maintainers will acknowledge reports as soon as reasonably possible,
+investigate them, and coordinate disclosure with the reporter.
+
+## Safe use
+
+BlueOSINT is intended for domains, IP addresses, and accounts that you own
+or are explicitly authorized to assess. Users are responsible for obtaining
+permission and complying with applicable laws and third-party service terms.
