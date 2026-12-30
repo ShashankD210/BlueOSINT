@@ -255,7 +255,7 @@ def main():
             "finding_count": len(report["risk_assessment"]["signals"]),
         }
         with open(args.history, "a", encoding="utf-8") as history_file:
-            history_file.write(json.dumps(history_entry) + "\\n")
+            history_file.write(json.dumps(history_entry) + "\n")
         print(f"Scan history appended to {args.history}")
 
 
