@@ -1,5 +1,7 @@
 import json
 import os
+import logging
+from .http_client import request_post
 
 from .scanner import parse_target
 
@@ -14,7 +16,7 @@ def generate_html_report(report, output_path):
         with open(template_path, "r", encoding="utf-8") as f:
             html = f.read()
     except Exception as e:
-        print(f"[!] Could not read dashboard template: {e}")
+        logging.exception("Could not read dashboard template")
         return
 
     payload = "const payload = " + json.dumps(report, ensure_ascii=False, default=str).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") + ";\n"
@@ -27,7 +29,7 @@ def generate_html_report(report, output_path):
             f.write(html)
         print(f"[*] HTML report written to {output_path}")
     except Exception as e:
-        print(f"[!] Could not write HTML report: {e}")
+        logging.exception("Could not write HTML report")
 
 
 # ---------------------------------------------------------------------------
@@ -89,8 +91,8 @@ def send_webhook_alert(webhook_url, domain, changes, timeout=10):
     payload = {"text": "\n".join(lines)}
     try:
         import requests
-        resp = requests.post(webhook_url, json=payload, timeout=timeout)
+        resp = request_post(webhook_url, json=payload, timeout=timeout)
         resp.raise_for_status()
-        print("[*] Webhook alert sent.")
+        logging.info("Webhook alert sent")
     except Exception as e:
-        print(f"[!] Webhook alert failed: {e}")
+        logging.exception("Webhook alert failed")
