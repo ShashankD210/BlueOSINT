@@ -170,7 +170,7 @@ when your subscription and API limits allow concurrent requests.
 
 ## CI, coverage, and release integrity
 
-Pull requests run the test suite across Python 3.11–3.13 and publish a branch coverage XML artifact for each interpreter. Coverage is currently informational; establish a minimum after observing a stable baseline rather than introducing a brittle threshold.
+Pull requests run the test suite across Python 3.11–3.13, build source and wheel distributions, validate package metadata with `twine check`, and publish a branch coverage XML artifact for each interpreter. Coverage is currently informational; establish a minimum after observing a stable baseline rather than introducing a brittle threshold.
 
 Tagged releases receive a GitHub artifact build-provenance attestation for the wheel and source archive. Consumers can verify release provenance using GitHub's artifact attestation tooling.
 
