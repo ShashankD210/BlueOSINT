@@ -145,3 +145,28 @@ weekly.
 The dashboard supports section filtering and JSON export. Its 0–100 risk score
 is a transparent heuristic based on available findings, not a formal security
 rating or substitute for analyst review.
+
+
+## Risk scoring, SARIF, and scan history
+
+The report includes a documented weighted heuristic in `risk_assessment`.
+Weights and severity thresholds live in `blueosint/risk.py`; the score is
+for analyst triage only and must not be interpreted as a compliance grade.
+The dashboard uses the same score when a report contains this assessment.
+
+Use `--sarif-output report.sarif` to export findings in SARIF 2.1.0 format
+for GitHub code scanning or other compatible tools. Use `--history
+scan-history.jsonl` to append one compact JSON record per scan for trend
+analysis. Keep history files access-controlled because they may reveal asset
+names and exposure metadata.
+
+AbuseIPDB IP lookups support `--workers 1-8`. The default is sequential
+(`1`) to avoid unexpectedly exceeding provider rate limits; increase it only
+when your subscription and API limits allow concurrent requests.
+
+## GitHub releases
+
+Create and push a version tag (for example, `git tag v0.3.0 && git push origin
+v0.3.0`) to trigger the release workflow. It builds source and wheel
+distributions and attaches them to a GitHub Release. Publishing to PyPI is
+intentionally not enabled until a trusted-publishing identity is configured.
