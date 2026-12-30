@@ -122,7 +122,8 @@ def check_dns_exposure(domain):
         try:
             answers = resolver.resolve(domain, rtype)
             results[rtype] = [str(r) for r in answers]
-        except Exception:
+        except Exception as exc:
+            logging.debug("DNS %s lookup returned no usable records for %s: %s", rtype, domain, exc)
             results[rtype] = []
 
     # SPF check (within TXT records)
@@ -134,7 +135,8 @@ def check_dns_exposure(domain):
         dmarc_answers = resolver.resolve(f"_dmarc.{domain}", "TXT")
         results["DMARC"] = [str(r) for r in dmarc_answers]
         results["DMARC_present"] = True
-    except Exception:
+    except Exception as exc:
+        logging.debug("DMARC lookup returned no usable records for %s: %s", domain, exc)
         results["DMARC"] = []
         results["DMARC_present"] = False
 
@@ -196,8 +198,8 @@ def check_whois(domain):
             "expiration_date": str(w.get("expiration_date")),
             "name_servers": [str(ns) for ns in (w.get("name_servers") or [])],
         }
-    except Exception as e:
-        print(f"[!] WHOIS lookup failed: {e}")
+    except Exception:
+        logging.exception("WHOIS lookup failed for %s", domain)
         return {}
 
 
@@ -406,8 +408,8 @@ def check_tls_certificate(domain, port=443, timeout=10):
             "san_hostnames": san,
             "hostname_covered": domain in san or f"*.{domain.split('.',1)[-1]}" in san,
         }
-    except Exception as e:
-        print(f"[!] TLS check failed: {e}")
+    except Exception:
+        logging.exception("TLS certificate check failed for %s:%s", domain, port)
         return None
 
 
@@ -422,7 +424,7 @@ def check_wayback_history(domain, timeout=15):
     may still be indexed even if no longer intentionally exposed.
     """
     print(f"[*] Checking Wayback Machine history for {domain} ...")
-    url = "http://web.archive.org/cdx/search/cdx"
+    url = "https://web.archive.org/cdx/search/cdx"
     params = {
         "url": f"{domain}/*",
         "output": "json",
