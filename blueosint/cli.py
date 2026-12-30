@@ -23,6 +23,8 @@ from .scanner import (
     parse_target,
 )
 from .report import diff_reports, send_webhook_alert, generate_html_report
+from .risk import assess_risk
+from .sarif import write_sarif
 
 
 def main():
@@ -43,6 +45,10 @@ def main():
     parser.add_argument("--skip-whois", action="store_true", help="Skip WHOIS lookup")
     parser.add_argument("--output", help="Write full JSON report to this file")
     parser.add_argument("--html-output", help="Write self-contained HTML report to this file")
+    parser.add_argument("--sarif-output", help="Write SARIF 2.1.0 findings for GitHub code scanning")
+    parser.add_argument("--history", help="Append a compact scan summary to this JSONL history file")
+    parser.add_argument("--workers", type=int, default=1, choices=range(1, 9),
+                        metavar="1-8", help="Concurrent AbuseIPDB lookups (default: 1; respect provider rate limits)")
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
     args = parser.parse_args()
     import logging
@@ -125,7 +131,7 @@ def main():
         if "shodan" in report and report["shodan"]:
             ip_pool.update(h["ip"] for h in report["shodan"] if h.get("ip"))
         if ip_pool:
-            report["ip_reputation"] = check_ip_reputation(sorted(ip_pool), args.abuseipdb_key)
+            report["ip_reputation"] = check_ip_reputation(sorted(ip_pool), args.abuseipdb_key, max_workers=args.workers)
         else:
             print("[!] No IPs discovered yet to check reputation for.\n")
         print()
