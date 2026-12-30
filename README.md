@@ -134,7 +134,8 @@ The shared HTTP client uses finite timeouts, retries safe requests for transient
 failures and rate limits, and honors provider `Retry-After` headers. Tune it
 with `BLUEOSINT_HTTP_TIMEOUT`, `BLUEOSINT_HTTP_RETRIES`, and
 `BLUEOSINT_HTTP_BACKOFF`. POST webhooks are not automatically retried to avoid
-duplicate alerts.
+duplicate alerts. Webhook destinations must use HTTPS and must not include
+embedded URL credentials.
 
 Install for development with `python -m pip install -e '.[dev]'`. Run tests
 with `python -m unittest discover -s tests -v`. Dependency vulnerability
