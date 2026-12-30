@@ -23,6 +23,11 @@ class ReportTests(unittest.TestCase):
                    "new_github_leaks": [], "new_typosquats": []}
         self.assertFalse(send_webhook_alert("http://insecure.example/hook", "example.com", changes))
 
+    def test_webhook_rejects_embedded_credentials(self):
+        changes = {"new_subdomains": [], "new_breaches": [], "new_shodan_services": [],
+                   "new_github_leaks": [], "new_typosquats": []}
+        self.assertFalse(send_webhook_alert("https://user:secret@hooks.example/test", "example.com", changes))
+
     @patch("blueosint.report.request_post")
     def test_webhook_posts_to_https_url(self, post):
         post.return_value.raise_for_status.return_value = None
