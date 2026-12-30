@@ -31,7 +31,7 @@ BlueOSINT/
 
 ## Requirements
 
-- Python 3.13+
+- Python 3.11+
 - `requests`
 - `dnspython`
 - `python-whois`
@@ -39,14 +39,14 @@ BlueOSINT/
 Install dependencies:
 
 ```bash
-pip install -r requirements.txt
+python -m pip install .
 ```
 
 ## Usage
 
 ```bash
 # Domain scan
-python3 blueteam_osint.py --domain example.com
+blueosint --domain example.com
 
 # URL scan
 python3 blueteam_osint.py --domain https://example.com
@@ -55,11 +55,11 @@ python3 blueteam_osint.py --domain https://example.com
 python3 blueteam_osint.py --domain 93.184.216.34
 
 # With API keys
-python3 blueteam_osint.py --domain example.com --email user@example.com --hibp-key YOUR_KEY
-python3 blueteam_osint.py --domain example.com --shodan-key YOUR_KEY
-python3 blueteam_osint.py --domain example.com --github-token YOUR_TOKEN
-python3 blueteam_osint.py --domain example.com --abuseipdb-key YOUR_KEY
-python3 blueteam_osint.py --domain example.com --vt-key YOUR_KEY
+BLUEOSINT_HIBP_API_KEY=YOUR_KEY blueosint --domain example.com --email user@example.com
+BLUEOSINT_SHODAN_API_KEY=YOUR_KEY blueosint --domain example.com
+BLUEOSINT_GITHUB_TOKEN=YOUR_TOKEN blueosint --domain example.com
+BLUEOSINT_ABUSEIPDB_API_KEY=YOUR_KEY blueosint --domain example.com
+BLUEOSINT_VIRUSTOTAL_API_KEY=YOUR_KEY blueosint --domain example.com
 
 # Extra modules
 python3 blueteam_osint.py --domain example.com --typosquat --wayback --tls-check
@@ -70,7 +70,7 @@ python3 blueteam_osint.py --domain example.com --output report.json --html-outpu
 
 # Scheduled scan with change detection and webhook alerting
 python3 blueteam_osint.py --domain example.com --typosquat --tls-check \
-  --wayback --shodan-key $SHODAN_KEY --github-token $GH_TOKEN \
+  --wayback \
   --output report.json --html-output report.html \
   --compare-previous report_prev.json \
   --webhook $SLACK_WEBHOOK_URL
@@ -107,7 +107,7 @@ For cron/Task Scheduler:
 0 6 * * * cd /opt/osint && \
   cp report.json report_prev.json 2>/dev/null; \
   python3 blueteam_osint.py --domain example.com --typosquat --tls-check \
-    --wayback --shodan-key $SHODAN_KEY --github-token $GH_TOKEN \
+    --wayback \
     --output report.json --html-output report.html \
     --compare-previous report_prev.json \
     --webhook $SLACK_WEBHOOK_URL
