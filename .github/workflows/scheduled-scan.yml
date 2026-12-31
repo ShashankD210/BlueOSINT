@@ -1,0 +1,53 @@
+name: Scheduled defensive OSINT scan
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install BlueOSINT
+        run: python -m pip install --upgrade pip && python -m pip install .
+      - name: Validate target configuration
+        env:
+          BLUEOSINT_TARGET: ${{ vars.BLUEOSINT_TARGET }}
+        run: |
+          if [ -z "$BLUEOSINT_TARGET" ]; then
+            echo "::error::Set the repository variable BLUEOSINT_TARGET to an authorized domain or IP."
+            exit 1
+          fi
+      - name: Run scheduled scan
+        env:
+          BLUEOSINT_TARGET: ${{ vars.BLUEOSINT_TARGET }}
+          BLUEOSINT_HIBP_API_KEY: ${{ secrets.BLUEOSINT_HIBP_API_KEY }}
+          BLUEOSINT_SHODAN_API_KEY: ${{ secrets.BLUEOSINT_SHODAN_API_KEY }}
+          BLUEOSINT_GITHUB_TOKEN: ${{ secrets.BLUEOSINT_GITHUB_TOKEN }}
+          BLUEOSINT_ABUSEIPDB_API_KEY: ${{ secrets.BLUEOSINT_ABUSEIPDB_API_KEY }}
+          BLUEOSINT_VIRUSTOTAL_API_KEY: ${{ secrets.BLUEOSINT_VIRUSTOTAL_API_KEY }}
+        run: |
+          blueosint --domain "$BLUEOSINT_TARGET" \
+            --typosquat --tls-check --wayback \
+            --output report.json --html-output report.html \
+            --history scan-history.jsonl --log-format json
+      - name: Upload scan reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blueosint-scheduled-scan-${{ github.run_number }}
+          path: |
+            report.json
+            report.html
+            scan-history.jsonl
+          if-no-files-found: warn
+          retention-days: 14
