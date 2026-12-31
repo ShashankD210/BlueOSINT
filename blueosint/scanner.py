@@ -587,30 +587,36 @@ def check_ip_reputation(ips, abuseipdb_key, timeout=15, max_workers=1):
                                timeout=timeout)
             if resp.status_code == 401:
                 logging.error("AbuseIPDB rejected the configured API key")
-                return None
+                return {"ip": ip, "status": "auth_error"}
             if resp.status_code == 429:
-                logging.warning("AbuseIPDB rate limit reached (Retry-After=%s)",
-                                resp.headers.get("Retry-After"))
-                return None
+                retry_after = resp.headers.get("Retry-After")
+                logging.warning("AbuseIPDB rate limit reached for %s (Retry-After=%s)",
+                                ip, retry_after)
+                return {"ip": ip, "status": "rate_limited",
+                        "retry_after": retry_after}
             resp.raise_for_status()
             data = resp.json().get("data", {})
             time.sleep(1)  # preserve per-worker pacing for provider rate limits
             return {
                 "ip": ip,
+                "status": "ok",
                 "abuse_score": data.get("abuseConfidenceScore"),
                 "country": data.get("countryCode"),
                 "isp": data.get("isp"),
                 "total_reports": data.get("totalReports"),
             }
-        except requests.exceptions.RequestException:
+        except requests.exceptions.RequestException as exc:
             logging.exception("AbuseIPDB request failed for %s", ip)
-            return None
+            return {"ip": ip, "status": "request_error", "error": str(exc)}
+        except (ValueError, TypeError, AttributeError) as exc:
+            logging.exception("AbuseIPDB returned an invalid response for %s", ip)
+            return {"ip": ip, "status": "invalid_response", "error": str(exc)}
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         results = list(executor.map(lookup, ips))
-    if any(result is None for result in results):
-        logging.warning("One or more AbuseIPDB lookups did not return a result")
-    return [result for result in results if result is not None]
+    if any(result.get("status") != "ok" for result in results):
+        logging.warning("One or more AbuseIPDB lookups were incomplete")
+    return results
 
 
 # Module 11: VirusTotal intel
