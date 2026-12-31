@@ -27,6 +27,21 @@ from .risk import assess_risk
 from .sarif import write_sarif
 
 
+class JsonLogFormatter(__import__("logging").Formatter):
+    """One JSON object per log event for log aggregation systems."""
+    def format(self, record):
+        import logging
+        payload = {
+            "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Blue Team OSINT Recon Tool - passive exposure monitoring for your own domain, URL, or IP"
@@ -50,10 +65,18 @@ def main():
     parser.add_argument("--workers", type=int, default=1, choices=range(1, 9),
                         metavar="1-8", help="Concurrent AbuseIPDB lookups (default: 1; respect provider rate limits)")
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
+    parser.add_argument("--log-format", choices=("text", "json"), default="text",
+                        help="Log format (default: text; json for structured log ingestion)")
     args = parser.parse_args()
     import logging
+    handler = logging.StreamHandler()
+    if args.log_format == "json":
+        handler.setFormatter(JsonLogFormatter())
+    else:
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+                        handlers=[handler], force=True)
     args.hibp_key = os.getenv("BLUEOSINT_HIBP_API_KEY")
     args.shodan_key = os.getenv("BLUEOSINT_SHODAN_API_KEY")
     args.github_token = os.getenv("BLUEOSINT_GITHUB_TOKEN")
