@@ -126,5 +126,15 @@ class ScannerModuleTests(unittest.TestCase):
         candidates = scanner.generate_typosquats("example.com")
         self.assertIn("e-xample.com", candidates)
 
+    def test_typosquat_generator_uses_registrable_domain_not_subdomain(self):
+        candidates = scanner.generate_typosquats("www.example.com")
+        self.assertIn("ex-ample.com", candidates)
+        self.assertNotIn("w-ww.example.com", candidates)
+
+    def test_typosquat_generator_handles_common_multilabel_suffix(self):
+        candidates = scanner.generate_typosquats("portal.example.co.uk")
+        self.assertIn("ex-ample.co.uk", candidates)
+        self.assertNotIn("p-ortal.example.co.uk", candidates)
+
 if __name__ == "__main__":
     unittest.main()
