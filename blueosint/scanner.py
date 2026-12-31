@@ -474,12 +474,18 @@ def check_tls_certificate(domain, port=443, timeout=10):
             "hostname_covered": _hostname_matches_san(domain, san),
         }
     except ssl.SSLCertVerificationError as exc:
+        verify_message = getattr(exc, "verify_message", str(exc))
+        hostname_mismatch = (
+            "hostname mismatch" in verify_message.lower()
+            or "ip address mismatch" in verify_message.lower()
+        )
         logging.warning("TLS certificate verification failed for %s:%s: %s",
-                        domain, port, exc)
+                        domain, port, verify_message)
         return {
-            "status": "certificate_invalid",
-            "diagnostic": str(exc),
-            "hostname_covered": False,
+            "status": "hostname_mismatch" if hostname_mismatch else "certificate_invalid",
+            "diagnostic": verify_message,
+            "verification_code": getattr(exc, "verify_code", None),
+            "hostname_covered": False if hostname_mismatch else None,
         }
     except socket.gaierror as exc:
         logging.warning("TLS DNS resolution failed for %s:%s: %s", domain, port, exc)
