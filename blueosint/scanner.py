@@ -378,6 +378,28 @@ def check_typosquats(domain, limit=40):
     return registered
 
 
+def _hostname_matches_san(hostname, san_names):
+    """Match a hostname against DNS subjectAltName entries.
+
+    A wildcard is valid only for exactly one complete left-most label.
+    A wildcard such as *.example.com does not cover example.com or
+    a.b.example.com.
+    """
+    hostname = hostname.rstrip(".").lower()
+    hostname_labels = hostname.split(".")
+    for san_name in san_names:
+        pattern = san_name.rstrip(".").lower()
+        if pattern == hostname:
+            return True
+        if pattern.startswith("*."):
+            suffix = pattern[2:]
+            suffix_labels = suffix.split(".")
+            if (len(hostname_labels) == len(suffix_labels) + 1
+                    and hostname.endswith("." + suffix)):
+                return True
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Module 8: TLS certificate check
 # ---------------------------------------------------------------------------
@@ -407,7 +429,7 @@ def check_tls_certificate(domain, port=443, timeout=10):
             "expires": cert["notAfter"],
             "days_until_expiry": days_left,
             "san_hostnames": san,
-            "hostname_covered": domain in san or f"*.{domain.split('.',1)[-1]}" in san,
+            "hostname_covered": _hostname_matches_san(domain, san),
         }
     except Exception:
         logging.exception("TLS certificate check failed for %s:%s", domain, port)
