@@ -18,6 +18,25 @@ class CliOutputTests(unittest.TestCase):
         self.assertEqual(payload["logger"], "blueosint.test")
         self.assertEqual(payload["message"], "provider rate limited")
 
+    @patch("blueosint.cli.check_typosquats_detailed")
+    def test_cli_report_preserves_typosquat_scan_completeness(self, check):
+        check.return_value = {
+            "status": "ok", "checked": 3,
+            "registered": ["lookalike.example"], "unregistered": ["gone.example"],
+            "unknown": ["uncertain.example"], "no_records": [],
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "report.json"
+            argv = ["blueosint", "--domain", "example.com", "--typosquat",
+                    "--skip-subdomains", "--skip-dns", "--skip-whois",
+                    "--output", str(report)]
+            with patch.object(sys, "argv", argv):
+                cli.main()
+            data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["typosquats"], ["lookalike.example"])
+        self.assertEqual(data["typosquat_scan"]["unknown"], ["uncertain.example"])
+        check.assert_called_once_with("example.com")
+
     def test_cli_writes_report_sarif_and_jsonl_history(self):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "report.json"
