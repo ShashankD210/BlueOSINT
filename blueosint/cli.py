@@ -180,10 +180,14 @@ def main():
         print(f"A records: {len(dns_r.get('A', []))} | MX records: {len(dns_r.get('MX', []))}")
         print(f"SPF configured: {dns_r.get('SPF_present')}")
         print(f"DMARC configured: {dns_r.get('DMARC_present')}")
-        if not dns_r.get("SPF_present"):
+        if dns_r.get("SPF_present") is False:
             print("  [RISK] No SPF record - domain is spoofable for email.")
-        if not dns_r.get("DMARC_present"):
+        elif dns_r.get("SPF_present") is None:
+            print("  [INFO] SPF status unknown because DNS lookup did not complete.")
+        if dns_r.get("DMARC_present") is False:
             print("  [RISK] No DMARC record - spoofed mail won't be reported/rejected.")
+        elif dns_r.get("DMARC_present") is None:
+            print("  [INFO] DMARC status unknown because DNS lookup did not complete.")
     if "breach_check" in report:
         breaches = report["breach_check"]["breaches"]
         if breaches:
@@ -208,11 +212,15 @@ def main():
             print("  [RISK] Registered look-alike domains can be used for phishing.")
     if "tls" in report and report["tls"]:
         tls = report["tls"]
-        print(f"TLS cert issuer: {tls.get('issuer')} | expires in {tls.get('days_until_expiry')} day(s)")
+        print(f"TLS status: {tls.get('status', 'unknown')}")
+        if tls.get("issuer") or tls.get("expires"):
+            print(f"TLS cert issuer: {tls.get('issuer')} | expires in {tls.get('days_until_expiry')} day(s)")
         if tls.get("days_until_expiry") is not None and tls["days_until_expiry"] < 30:
             print("  [RISK] TLS certificate expires within 30 days.")
-        if not tls.get("hostname_covered"):
-            print("  [RISK] Certificate does not appear to cover this hostname.")
+        if tls.get("hostname_covered") is False:
+            print("  [RISK] Certificate does not cover this hostname.")
+        if tls.get("diagnostic"):
+            print(f"  [INFO] TLS diagnostic: {tls['diagnostic']}")
     if "wayback" in report and report["wayback"]:
         print(f"Wayback Machine snapshots: {report['wayback'].get('snapshot_count')}")
     if "ip_reputation" in report and report["ip_reputation"]:
