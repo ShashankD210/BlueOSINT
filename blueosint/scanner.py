@@ -324,8 +324,11 @@ def check_github_leaks(domain, github_token, timeout=15):
                     "url": item.get("html_url"),
                 })
             time.sleep(2)  # be polite to the search API's tight rate limit
-        except requests.exceptions.RequestException as e:
-            logging.exception("GitHub code search failed for keyword %s", kw)
+        except (requests.exceptions.RequestException, ValueError, TypeError) as exc:
+            # A partial list can look like a complete clean result. Preserve
+            # the distinction by marking the whole provider check unavailable.
+            logging.exception("GitHub code search incomplete for keyword %s", kw)
+            return None
     return findings
 
 
@@ -341,14 +344,8 @@ def generate_typosquats(domain):
     labels = domain.rstrip(".").lower().split(".")
     if len(labels) < 2:
         return []
-    multi_label_suffixes = {
-        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
-        "co.nz", "org.nz", "com.br", "com.cn", "com.sg", "com.in", "co.in",
-        "firm.in", "net.in", "org.in", "co.jp", "ne.jp", "or.jp", "com.mx",
-        "com.tr", "com.tw", "com.hk", "com.ar", "co.za", "com.pl", "com.ua",
-    }
     last_two = ".".join(labels[-2:])
-    suffix_label_count = 2 if last_two in multi_label_suffixes else 1
+    suffix_label_count = 2 if last_two in _COMMON_MULTI_LABEL_PUBLIC_SUFFIXES else 1
     registrable_index = len(labels) - suffix_label_count - 1
     if registrable_index < 0:
         return []
@@ -390,51 +387,78 @@ def generate_typosquats(domain):
     return sorted(full)
 
 
-def check_typosquats(domain, limit=80):
-    """Find likely registered look-alike domains using several DNS record types.
+_COMMON_MULTI_LABEL_PUBLIC_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+    "co.nz", "org.nz", "com.br", "com.cn", "com.sg", "com.in", "co.in",
+    "firm.in", "net.in", "org.in", "co.jp", "ne.jp", "or.jp", "com.mx",
+    "com.tr", "com.tw", "com.hk", "com.ar", "co.za", "com.pl", "com.ua",
+})
 
-    A candidate is considered registered when any A, AAAA, MX, or NS lookup
-    returns data. Resolver failures are treated as unknown, never as proof that
-    a candidate is unregistered.
+
+def check_typosquats_detailed(domain, limit=80):
+    """Return registered, unregistered, unresolved, and empty-record candidates.
+
+    A candidate is registered when A/AAAA/MX/NS records are found. NXDOMAIN
+    indicates a nonexistent DNS name. Timeouts and resolver errors are kept in
+    an explicit unknown bucket, while NoAnswer across all queried types is
+    reported separately because it does not prove registration status.
     """
     print(f"[*] Checking typosquat candidates for {domain} ...")
     try:
         import dns.resolver
     except ImportError:
         logging.error("dnspython is not installed; typosquat checks are unavailable")
-        return []
+        return {"status": "unavailable", "checked": 0, "registered": [],
+                "unregistered": [], "unknown": [], "no_records": []}
 
     candidates = generate_typosquats(domain)[:max(0, limit)]
     resolver = dns.resolver.Resolver()
     resolver.timeout = 3
     resolver.lifetime = 3
-    registered = []
+    result = {"status": "ok", "checked": len(candidates), "registered": [],
+              "unregistered": [], "unknown": [], "no_records": []}
     for candidate in candidates:
+        saw_unknown = False
+        saw_no_answer = False
+        resolved = False
         for record_type in ("A", "AAAA", "MX", "NS"):
             try:
                 resolver.resolve(candidate, record_type)
-                registered.append(candidate)
+                result["registered"].append(candidate)
+                resolved = True
                 break
-            except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
-                continue
+            except dns.resolver.NXDOMAIN:
+                result["unregistered"].append(candidate)
+                resolved = True
+                break
+            except dns.resolver.NoAnswer:
+                saw_no_answer = True
             except (dns.resolver.LifetimeTimeout, dns.exception.Timeout,
                     dns.resolver.NoNameservers) as exc:
+                saw_unknown = True
                 logging.debug("Typosquat DNS state unknown for %s (%s): %s",
                               candidate, record_type, exc)
-                continue
             except Exception:
+                saw_unknown = True
                 logging.exception("Typosquat lookup failed for %s (%s)",
                                   candidate, record_type)
-                continue
-    return registered
+        if not resolved:
+            result["unknown" if saw_unknown else "no_records"].append(candidate)
+    return result
+
+
+def check_typosquats(domain, limit=80):
+    """Backward-compatible list-only wrapper for registered look-alike domains."""
+    return check_typosquats_detailed(domain, limit=limit)["registered"]
 
 
 def _hostname_matches_san(hostname, san_names):
-    """Match a hostname against DNS subjectAltName entries.
+    """Match a hostname against DNS SAN entries using conservative wildcards.
 
-    A wildcard is valid only for exactly one complete left-most label.
-    A wildcard such as *.example.com does not cover example.com or
-    a.b.example.com.
+    Wildcards must cover exactly one left-most label and may not be issued
+    directly over a public suffix (for example, *.com or *.co.uk). The
+    multi-label suffix guard is intentionally conservative and covers common
+    public suffixes without claiming to embed the full Public Suffix List.
     """
     hostname = hostname.rstrip(".").lower()
     hostname_labels = hostname.split(".")
@@ -445,6 +469,10 @@ def _hostname_matches_san(hostname, san_names):
         if pattern.startswith("*."):
             suffix = pattern[2:]
             suffix_labels = suffix.split(".")
+            if (len(suffix_labels) < 2
+                    or suffix in _COMMON_MULTI_LABEL_PUBLIC_SUFFIXES
+                    or any(not label or label == "*" for label in suffix_labels)):
+                continue
             if (len(hostname_labels) == len(suffix_labels) + 1
                     and hostname.endswith("." + suffix)):
                 return True
