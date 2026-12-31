@@ -55,6 +55,17 @@ class ScannerModuleTests(unittest.TestCase):
         self.assertEqual(len(result), 4)
         self.assertEqual(result[0]["repo"], "org/repo")
 
+    @patch("blueosint.scanner.time.sleep")
+    @patch("blueosint.scanner.request_get")
+    def test_github_search_does_not_return_partial_results_on_later_failure(self, get, sleep):
+        import requests
+        get.side_effect = [
+            Response(payload={"items": [{"repository": {"full_name": "org/repo"},
+                                         "path": "settings.py", "html_url": "https://example.test"}]}),
+            requests.HTTPError("provider unavailable"),
+        ]
+        self.assertIsNone(scanner.check_github_leaks("example.com", "token"))
+
     @patch("blueosint.scanner.request_get")
     def test_wayback_empty_result(self, get):
         get.return_value = Response(payload=[["timestamp", "original", "statuscode"]])
@@ -129,6 +140,27 @@ class ScannerModuleTests(unittest.TestCase):
         self.assertFalse(result["SPF_present"])
         self.assertFalse(result["DMARC_present"])
         self.assertEqual(result["record_status"]["TXT"], "no_record")
+
+    @patch("blueosint.scanner.generate_typosquats",
+           return_value=["bad.example", "good.example", "gone.example", "empty.example"])
+    @patch("dns.resolver.Resolver")
+    def test_typosquat_scan_distinguishes_registered_unregistered_and_unknown(
+            self, resolver_cls, generate):
+        import dns.resolver
+        resolver = resolver_cls.return_value
+        resolver.resolve.side_effect = [
+            dns.resolver.LifetimeTimeout(timeout=3, errors=[]),
+            dns.resolver.NoAnswer(), dns.resolver.NoAnswer(), dns.resolver.NoAnswer(),
+            dns.resolver.NoAnswer(), ["203.0.113.5"],
+            dns.resolver.NXDOMAIN(),
+            dns.resolver.NoAnswer(), dns.resolver.NoAnswer(),
+            dns.resolver.NoAnswer(), dns.resolver.NoAnswer(),
+        ]
+        result = scanner.check_typosquats_detailed("example.com")
+        self.assertEqual(result["registered"], ["good.example"])
+        self.assertEqual(result["unregistered"], ["gone.example"])
+        self.assertEqual(result["unknown"], ["bad.example"])
+        self.assertEqual(result["no_records"], ["empty.example"])
 
     def test_typosquat_generator_includes_hyphen_variants(self):
         candidates = scanner.generate_typosquats("example.com")
