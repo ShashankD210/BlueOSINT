@@ -81,5 +81,20 @@ class ScannerModuleTests(unittest.TestCase):
         self.assertEqual(result["malicious_votes"], 2)
 
 
+    @patch("blueosint.scanner.dns.resolver.Resolver")
+    def test_dns_failure_is_unknown_not_missing_spf_or_dmarc(self, resolver_cls):
+        import dns.resolver
+        resolver = resolver_cls.return_value
+        resolver.resolve.side_effect = dns.resolver.LifetimeTimeout()
+        result = scanner.check_dns_exposure("example.com")
+        self.assertIsNone(result["SPF_present"])
+        self.assertIsNone(result["DMARC_present"])
+        self.assertEqual(result["record_status"]["A"], "timeout")
+        self.assertEqual(result["record_status"]["DMARC"], "timeout")
+
+    def test_typosquat_generator_includes_hyphen_variants(self):
+        candidates = scanner.generate_typosquats("example.com")
+        self.assertIn("e-xample.com", candidates)
+
 if __name__ == "__main__":
     unittest.main()
