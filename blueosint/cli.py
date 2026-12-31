@@ -225,7 +225,9 @@ def main():
         print(f"Wayback Machine snapshots: {report['wayback'].get('snapshot_count')}")
     if "ip_reputation" in report and report["ip_reputation"]:
         flagged = [r for r in report["ip_reputation"] if (r.get("abuse_score") or 0) > 25]
-        print(f"IPs checked for reputation: {len(report['ip_reputation'])} | flagged (score>25): {len(flagged)}")
+        incomplete = [r for r in report["ip_reputation"] if r.get("status") not in (None, "ok")]
+        print(f"IPs checked for reputation: {len(report['ip_reputation'])} | "
+              f"flagged (score>25): {len(flagged)} | incomplete: {len(incomplete)}")
         for f in flagged:
             print(f"  [RISK] {f['ip']} abuse score {f['abuse_score']} ({f.get('total_reports')} reports)")
     if "virustotal" in report and report["virustotal"]:
