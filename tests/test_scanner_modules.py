@@ -9,6 +9,7 @@ class Response:
         self.status_code = status
         self._payload = payload or {}
         self.url = "https://provider.example/api"
+        self.headers = {}
 
     def json(self):
         return self._payload
@@ -69,6 +70,13 @@ class ScannerModuleTests(unittest.TestCase):
         result = scanner.check_ip_reputation(["203.0.113.4"], "key")
         self.assertEqual(result[0]["abuse_score"], 42)
         self.assertEqual(result[0]["total_reports"], 7)
+
+    @patch("blueosint.scanner.request_get")
+    def test_abuseipdb_rate_limit_is_preserved_per_ip(self, get):
+        get.return_value = Response(status=429)
+        result = scanner.check_ip_reputation(["203.0.113.4"], "key")
+        self.assertEqual(result[0]["ip"], "203.0.113.4")
+        self.assertEqual(result[0]["status"], "rate_limited")
 
     @patch("blueosint.scanner.request_get")
     def test_virustotal_maps_response(self, get):
