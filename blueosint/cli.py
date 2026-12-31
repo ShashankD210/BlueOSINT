@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 import os
 import sys
 import time
@@ -27,6 +28,21 @@ from .risk import assess_risk
 from .sarif import write_sarif
 
 
+class JsonLogFormatter(logging.Formatter):
+    """One JSON object per log event for log aggregation systems."""
+    def format(self, record):
+        import logging
+        payload = {
+            "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Blue Team OSINT Recon Tool - passive exposure monitoring for your own domain, URL, or IP"
@@ -50,10 +66,17 @@ def main():
     parser.add_argument("--workers", type=int, default=1, choices=range(1, 9),
                         metavar="1-8", help="Concurrent AbuseIPDB lookups (default: 1; respect provider rate limits)")
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
+    parser.add_argument("--log-format", choices=("text", "json"), default="text",
+                        help="Log format (default: text; json for structured log ingestion)")
     args = parser.parse_args()
-    import logging
+    handler = logging.StreamHandler()
+    if args.log_format == "json":
+        handler.setFormatter(JsonLogFormatter())
+    else:
+        handler.setFormatter(logging.Formatter(
+            "%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+                        handlers=[handler], force=True)
     args.hibp_key = os.getenv("BLUEOSINT_HIBP_API_KEY")
     args.shodan_key = os.getenv("BLUEOSINT_SHODAN_API_KEY")
     args.github_token = os.getenv("BLUEOSINT_GITHUB_TOKEN")
@@ -157,10 +180,14 @@ def main():
         print(f"A records: {len(dns_r.get('A', []))} | MX records: {len(dns_r.get('MX', []))}")
         print(f"SPF configured: {dns_r.get('SPF_present')}")
         print(f"DMARC configured: {dns_r.get('DMARC_present')}")
-        if not dns_r.get("SPF_present"):
+        if dns_r.get("SPF_present") is False:
             print("  [RISK] No SPF record - domain is spoofable for email.")
-        if not dns_r.get("DMARC_present"):
+        elif dns_r.get("SPF_present") is None:
+            print("  [INFO] SPF status unknown because DNS lookup did not complete.")
+        if dns_r.get("DMARC_present") is False:
             print("  [RISK] No DMARC record - spoofed mail won't be reported/rejected.")
+        elif dns_r.get("DMARC_present") is None:
+            print("  [INFO] DMARC status unknown because DNS lookup did not complete.")
     if "breach_check" in report:
         breaches = report["breach_check"]["breaches"]
         if breaches:
@@ -185,16 +212,22 @@ def main():
             print("  [RISK] Registered look-alike domains can be used for phishing.")
     if "tls" in report and report["tls"]:
         tls = report["tls"]
-        print(f"TLS cert issuer: {tls.get('issuer')} | expires in {tls.get('days_until_expiry')} day(s)")
+        print(f"TLS status: {tls.get('status', 'unknown')}")
+        if tls.get("issuer") or tls.get("expires"):
+            print(f"TLS cert issuer: {tls.get('issuer')} | expires in {tls.get('days_until_expiry')} day(s)")
         if tls.get("days_until_expiry") is not None and tls["days_until_expiry"] < 30:
             print("  [RISK] TLS certificate expires within 30 days.")
-        if not tls.get("hostname_covered"):
-            print("  [RISK] Certificate does not appear to cover this hostname.")
+        if tls.get("hostname_covered") is False:
+            print("  [RISK] Certificate does not cover this hostname.")
+        if tls.get("diagnostic"):
+            print(f"  [INFO] TLS diagnostic: {tls['diagnostic']}")
     if "wayback" in report and report["wayback"]:
         print(f"Wayback Machine snapshots: {report['wayback'].get('snapshot_count')}")
     if "ip_reputation" in report and report["ip_reputation"]:
         flagged = [r for r in report["ip_reputation"] if (r.get("abuse_score") or 0) > 25]
-        print(f"IPs checked for reputation: {len(report['ip_reputation'])} | flagged (score>25): {len(flagged)}")
+        incomplete = [r for r in report["ip_reputation"] if r.get("status") not in (None, "ok")]
+        print(f"IPs checked for reputation: {len(report['ip_reputation'])} | "
+              f"flagged (score>25): {len(flagged)} | incomplete: {len(incomplete)}")
         for f in flagged:
             print(f"  [RISK] {f['ip']} abuse score {f['abuse_score']} ({f.get('total_reports')} reports)")
     if "virustotal" in report and report["virustotal"]:

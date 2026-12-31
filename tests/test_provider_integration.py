@@ -6,9 +6,10 @@ from blueosint import scanner
 
 class MockProviderIntegrationTests(unittest.TestCase):
     class Response:
-        def __init__(self, status_code=200, payload=None):
+        def __init__(self, status_code=200, payload=None, headers=None):
             self.status_code = status_code
             self.payload = payload or {}
+            self.headers = headers or {}
         def raise_for_status(self):
             if self.status_code >= 400:
                 import requests
@@ -31,6 +32,25 @@ class MockProviderIntegrationTests(unittest.TestCase):
         result = scanner.check_shodan_exposure("example.com", "test-key")
         self.assertEqual(result[0]["ip"], "192.0.2.8")
         self.assertEqual(result[0]["port"], 443)
+
+    @patch("blueosint.scanner.request_get")
+    def test_hibp_rate_limit_is_not_reported_as_no_breaches(self, get):
+        get.return_value = self.Response(429, headers={"Retry-After": "60"})
+        self.assertIsNone(scanner.check_breach_exposure("analyst@example.com", "test-key"))
+
+    @patch("blueosint.scanner.request_get")
+    def test_github_rate_limit_returns_incomplete_none_not_partial_results(self, get):
+        get.side_effect = [
+            self.Response(200, {"items": [{"repository": {"full_name": "org/repo"},
+                                           "path": "config.py", "html_url": "https://example.test"}]}),
+            self.Response(403, headers={"X-RateLimit-Remaining": "0"}),
+        ]
+        self.assertIsNone(scanner.check_github_leaks("example.com", "test-token"))
+
+    @patch("blueosint.scanner.request_get")
+    def test_shodan_rate_limit_returns_none(self, get):
+        get.return_value = self.Response(429, headers={"Retry-After": "30"})
+        self.assertIsNone(scanner.check_shodan_exposure("example.com", "test-key"))
 
     @patch("blueosint.scanner.request_get")
     def test_virustotal_parses_mocked_reputation(self, get):

@@ -114,33 +114,50 @@ def check_dns_exposure(domain):
         return {}
 
     results = {}
+    record_status = {}
     record_types = ["A", "AAAA", "MX", "NS", "TXT"]
     resolver = dns.resolver.Resolver()
     resolver.timeout = 5
     resolver.lifetime = 5
 
-    for rtype in record_types:
+    def resolve_record(name, rtype):
         try:
-            answers = resolver.resolve(domain, rtype)
-            results[rtype] = [str(r) for r in answers]
-        except Exception as exc:
-            logging.debug("DNS %s lookup returned no usable records for %s: %s", rtype, domain, exc)
-            results[rtype] = []
+            answers = resolver.resolve(name, rtype)
+            return [str(answer) for answer in answers], "ok"
+        except dns.resolver.NXDOMAIN:
+            return [], "nxdomain"
+        except dns.resolver.NoAnswer:
+            return [], "no_record"
+        except (dns.resolver.LifetimeTimeout, dns.exception.Timeout):
+            return [], "timeout"
+        except dns.resolver.NoNameservers as exc:
+            logging.warning("DNS resolver unavailable for %s %s: %s", name, rtype, exc)
+            return [], "resolver_error"
+        except Exception:
+            logging.exception("Unexpected DNS %s lookup failure for %s", rtype, name)
+            return [], "error"
 
-    # SPF check (within TXT records)
-    spf_present = any("v=spf1" in txt.lower() for txt in results.get("TXT", []))
-    results["SPF_present"] = spf_present
+    for rtype in record_types:
+        records, status = resolve_record(domain, rtype)
+        results[rtype] = records
+        record_status[rtype] = status
 
-    # DMARC check
-    try:
-        dmarc_answers = resolver.resolve(f"_dmarc.{domain}", "TXT")
-        results["DMARC"] = [str(r) for r in dmarc_answers]
-        results["DMARC_present"] = True
-    except Exception as exc:
-        logging.debug("DMARC lookup returned no usable records for %s: %s", domain, exc)
-        results["DMARC"] = []
-        results["DMARC_present"] = False
+    # Unknown DNS states must not be reported as missing security controls.
+    txt_status = record_status["TXT"]
+    results["SPF_present"] = (
+        any("v=spf1" in txt.lower() for txt in results["TXT"])
+        if txt_status == "ok" else
+        False if txt_status in ("no_record", "nxdomain") else None
+    )
 
+    dmarc_records, dmarc_status = resolve_record(f"_dmarc.{domain}", "TXT")
+    results["DMARC"] = dmarc_records
+    results["DMARC_present"] = (
+        bool(dmarc_records) if dmarc_status == "ok" else
+        False if dmarc_status in ("nxdomain", "no_record") else None
+    )
+    record_status["DMARC"] = dmarc_status
+    results["record_status"] = record_status
     return results
 
 
@@ -170,7 +187,8 @@ def check_breach_exposure(email, hibp_api_key, timeout=15):
             logging.error("Have I Been Pwned rejected the configured API key")
             return None
         elif resp.status_code == 429:
-            logging.warning("Have I Been Pwned rate limit reached")
+            logging.warning("Have I Been Pwned rate limit reached (Retry-After=%s)",
+                            resp.headers.get("Retry-After"))
             return None
         else:
             logging.error("Have I Been Pwned returned HTTP %s", resp.status_code)
@@ -225,6 +243,9 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
             if resp.status_code == 401:
                 logging.error("Shodan rejected the configured API key")
                 return None
+            if resp.status_code == 429:
+                logging.warning("Shodan rate limit reached")
+                return None
             resp.raise_for_status()
             data = resp.json()
             for port_info in data.get("data", []):
@@ -241,6 +262,9 @@ def check_shodan_exposure(target, shodan_api_key, timeout=15, is_ip=False):
             resp = request_get(url, params=params, headers=headers, timeout=timeout)
             if resp.status_code == 401:
                 logging.error("Shodan rejected the configured API key")
+                return None
+            if resp.status_code == 429:
+                logging.warning("Shodan rate limit reached")
                 return None
             resp.raise_for_status()
             data = resp.json()
@@ -283,10 +307,13 @@ def check_github_leaks(domain, github_token, timeout=15):
             if resp.status_code == 401:
                 logging.error("GitHub rejected the configured token")
                 return None
-            if resp.status_code == 403:
-                logging.warning("GitHub code-search rate limit reached")
-                time.sleep(5)
-                continue
+            if resp.status_code == 403 or resp.status_code == 429:
+                remaining = resp.headers.get("X-RateLimit-Remaining")
+                reset = resp.headers.get("X-RateLimit-Reset")
+                logging.warning("GitHub code-search rate limit/permission response "
+                                "(remaining=%s reset=%s); returning incomplete status",
+                                remaining, reset)
+                return None
             resp.raise_for_status()
             data = resp.json()
             for item in data.get("items", []):
@@ -307,13 +334,26 @@ def check_github_leaks(domain, github_token, timeout=15):
 # ---------------------------------------------------------------------------
 def generate_typosquats(domain):
     """
-    Generate common typosquat permutations of a domain: adjacent-key typos,
-    character omission/duplication/transposition, and a few homoglyph/TLD
-    swaps. Returns candidate names for the caller to resolve.
+    Generate common permutations of the registrable label, not a leading
+    subdomain. A small multi-label public-suffix list handles common ccTLDs;
+    unknown suffixes use the final label as the suffix.
     """
-    if "." not in domain:
+    labels = domain.rstrip(".").lower().split(".")
+    if len(labels) < 2:
         return []
-    name, _, tld = domain.partition(".")
+    multi_label_suffixes = {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+        "co.nz", "org.nz", "com.br", "com.cn", "com.sg", "com.in", "co.in",
+        "firm.in", "net.in", "org.in", "co.jp", "ne.jp", "or.jp", "com.mx",
+        "com.tr", "com.tw", "com.hk", "com.ar", "co.za", "com.pl", "com.ua",
+    }
+    last_two = ".".join(labels[-2:])
+    suffix_label_count = 2 if last_two in multi_label_suffixes else 1
+    registrable_index = len(labels) - suffix_label_count - 1
+    if registrable_index < 0:
+        return []
+    name = labels[registrable_index]
+    suffix = ".".join(labels[registrable_index + 1:])
     candidates = set()
 
     adjacent = {
@@ -324,9 +364,11 @@ def generate_typosquats(domain):
         'y': 'tu', 'z': 'x'
     }
 
-    # omission
+    # omission and separator insertion
     for i in range(len(name)):
         candidates.add(name[:i] + name[i+1:])
+    for i in range(1, len(name)):
+        candidates.add(name[:i] + "-" + name[i:])
     # duplication
     for i in range(len(name)):
         candidates.add(name[:i] + name[i] + name[i:])
@@ -337,25 +379,23 @@ def generate_typosquats(domain):
     for i, ch in enumerate(name):
         for sub in adjacent.get(ch, ""):
             candidates.add(name[:i] + sub + name[i+1:])
-    # common TLD swaps
-    for alt_tld in ["net", "org", "co", "io", "info", "cc"]:
-        if alt_tld != tld:
-            candidates.add(name)  # placeholder, combined below
-
     candidates.discard(name)
     candidates.discard("")
-    full = {f"{c}.{tld}" for c in candidates}
-    for alt_tld in ["net", "org", "co", "io", "info", "cc"]:
-        if alt_tld != tld:
-            full.add(f"{name}.{alt_tld}")
+    full = {f"{candidate}.{suffix}" for candidate in candidates}
+    # Common TLD swaps are meaningful only for a single-label suffix.
+    if suffix.count(".") == 0:
+        for alt_tld in ("net", "org", "co", "io", "info", "cc"):
+            if alt_tld != suffix:
+                full.add(f"{name}.{alt_tld}")
     return sorted(full)
 
 
-def check_typosquats(domain, limit=40):
-    """
-    Resolve a bounded set of typosquat candidates to see which are
-    registered (have a WHOIS record or resolve in DNS). Bounded by
-    `limit` to keep runtime and query volume reasonable.
+def check_typosquats(domain, limit=80):
+    """Find likely registered look-alike domains using several DNS record types.
+
+    A candidate is considered registered when any A, AAAA, MX, or NS lookup
+    returns data. Resolver failures are treated as unknown, never as proof that
+    a candidate is unregistered.
     """
     print(f"[*] Checking typosquat candidates for {domain} ...")
     try:
@@ -364,18 +404,51 @@ def check_typosquats(domain, limit=40):
         logging.error("dnspython is not installed; typosquat checks are unavailable")
         return []
 
-    candidates = generate_typosquats(domain)[:limit]
+    candidates = generate_typosquats(domain)[:max(0, limit)]
     resolver = dns.resolver.Resolver()
     resolver.timeout = 3
     resolver.lifetime = 3
     registered = []
-    for cand in candidates:
-        try:
-            resolver.resolve(cand, "A")
-            registered.append(cand)
-        except Exception:
-            continue
+    for candidate in candidates:
+        for record_type in ("A", "AAAA", "MX", "NS"):
+            try:
+                resolver.resolve(candidate, record_type)
+                registered.append(candidate)
+                break
+            except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+                continue
+            except (dns.resolver.LifetimeTimeout, dns.exception.Timeout,
+                    dns.resolver.NoNameservers) as exc:
+                logging.debug("Typosquat DNS state unknown for %s (%s): %s",
+                              candidate, record_type, exc)
+                continue
+            except Exception:
+                logging.exception("Typosquat lookup failed for %s (%s)",
+                                  candidate, record_type)
+                continue
     return registered
+
+
+def _hostname_matches_san(hostname, san_names):
+    """Match a hostname against DNS subjectAltName entries.
+
+    A wildcard is valid only for exactly one complete left-most label.
+    A wildcard such as *.example.com does not cover example.com or
+    a.b.example.com.
+    """
+    hostname = hostname.rstrip(".").lower()
+    hostname_labels = hostname.split(".")
+    for san_name in san_names:
+        pattern = san_name.rstrip(".").lower()
+        if pattern == hostname:
+            return True
+        if pattern.startswith("*."):
+            suffix = pattern[2:]
+            suffix_labels = suffix.split(".")
+            if (len(hostname_labels) == len(suffix_labels) + 1
+                    and hostname.endswith("." + suffix)):
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -403,15 +476,53 @@ def check_tls_certificate(domain, port=443, timeout=10):
         issuer = dict(x[0] for x in cert.get("issuer", []))
         san = [v for k, v in cert.get("subjectAltName", []) if k == "DNS"]
         return {
+            "status": "ok",
             "issuer": issuer.get("organizationName") or issuer.get("commonName"),
             "expires": cert["notAfter"],
             "days_until_expiry": days_left,
             "san_hostnames": san,
-            "hostname_covered": domain in san or f"*.{domain.split('.',1)[-1]}" in san,
+            "hostname_covered": _hostname_matches_san(domain, san),
         }
-    except Exception:
-        logging.exception("TLS certificate check failed for %s:%s", domain, port)
-        return None
+    except ssl.SSLCertVerificationError as exc:
+        verify_message = getattr(exc, "verify_message", str(exc))
+        hostname_mismatch = (
+            "hostname mismatch" in verify_message.lower()
+            or "ip address mismatch" in verify_message.lower()
+        )
+        logging.warning("TLS certificate verification failed for %s:%s: %s",
+                        domain, port, verify_message)
+        return {
+            "status": "hostname_mismatch" if hostname_mismatch else "certificate_invalid",
+            "diagnostic": verify_message,
+            "verification_code": getattr(exc, "verify_code", None),
+            "hostname_covered": False if hostname_mismatch else None,
+        }
+    except socket.gaierror as exc:
+        logging.warning("TLS DNS resolution failed for %s:%s: %s", domain, port, exc)
+        return {"status": "dns_failure", "diagnostic": str(exc),
+                "hostname_covered": None}
+    except (socket.timeout, TimeoutError) as exc:
+        logging.warning("TLS connection timed out for %s:%s", domain, port)
+        return {"status": "connection_timeout", "diagnostic": str(exc),
+                "hostname_covered": None}
+    except ssl.SSLError as exc:
+        logging.warning("TLS protocol/handshake failure for %s:%s: %s",
+                        domain, port, exc)
+        return {"status": "tls_handshake_failed", "diagnostic": str(exc),
+                "hostname_covered": None}
+    except (ConnectionError, OSError) as exc:
+        logging.warning("TLS connection failed for %s:%s: %s", domain, port, exc)
+        return {"status": "connection_failed", "diagnostic": str(exc),
+                "hostname_covered": None}
+    except (KeyError, ValueError) as exc:
+        logging.exception("TLS certificate data could not be parsed for %s:%s",
+                          domain, port)
+        return {"status": "certificate_parse_error", "diagnostic": str(exc),
+                "hostname_covered": None}
+    except Exception as exc:
+        logging.exception("Unexpected TLS check failure for %s:%s", domain, port)
+        return {"status": "error", "diagnostic": str(exc),
+                "hostname_covered": None}
 
 
 # ---------------------------------------------------------------------------
@@ -476,26 +587,36 @@ def check_ip_reputation(ips, abuseipdb_key, timeout=15, max_workers=1):
                                timeout=timeout)
             if resp.status_code == 401:
                 logging.error("AbuseIPDB rejected the configured API key")
-                return None
+                return {"ip": ip, "status": "auth_error"}
+            if resp.status_code == 429:
+                retry_after = resp.headers.get("Retry-After")
+                logging.warning("AbuseIPDB rate limit reached for %s (Retry-After=%s)",
+                                ip, retry_after)
+                return {"ip": ip, "status": "rate_limited",
+                        "retry_after": retry_after}
             resp.raise_for_status()
             data = resp.json().get("data", {})
             time.sleep(1)  # preserve per-worker pacing for provider rate limits
             return {
                 "ip": ip,
+                "status": "ok",
                 "abuse_score": data.get("abuseConfidenceScore"),
                 "country": data.get("countryCode"),
                 "isp": data.get("isp"),
                 "total_reports": data.get("totalReports"),
             }
-        except requests.exceptions.RequestException:
+        except requests.exceptions.RequestException as exc:
             logging.exception("AbuseIPDB request failed for %s", ip)
-            return None
+            return {"ip": ip, "status": "request_error", "error": str(exc)}
+        except (ValueError, TypeError, AttributeError) as exc:
+            logging.exception("AbuseIPDB returned an invalid response for %s", ip)
+            return {"ip": ip, "status": "invalid_response", "error": str(exc)}
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         results = list(executor.map(lookup, ips))
-    if any(result is None for result in results):
-        logging.warning("One or more AbuseIPDB lookups did not return a result")
-    return [result for result in results if result is not None]
+    if any(result.get("status") != "ok" for result in results):
+        logging.warning("One or more AbuseIPDB lookups were incomplete")
+    return results
 
 
 # Module 11: VirusTotal intel
@@ -519,6 +640,10 @@ def check_virustotal(target, vt_api_key, timeout=15, is_ip=False):
         resp = request_get(url, headers=headers, timeout=timeout)
         if resp.status_code == 401:
             logging.error("VirusTotal rejected the configured API key")
+            return None
+        if resp.status_code == 429:
+            logging.warning("VirusTotal rate limit reached (Retry-After=%s)",
+                            resp.headers.get("Retry-After"))
             return None
         if resp.status_code == 404:
             return {"found": False}

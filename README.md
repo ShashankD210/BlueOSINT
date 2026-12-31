@@ -188,3 +188,32 @@ Before enabling PyPI publishing, configure a trusted publisher on PyPI for the `
 - GitHub Actions environment: `pypi`
 
 Then, in GitHub **Settings → Environments**, create or review the `pypi` environment and add required reviewers (ideally a maintainer who is not the workflow initiator) and deployment branch/tag restrictions appropriate to your release policy. This provides a human approval gate before publishing. Open **Actions → Build and publish GitHub release → Run workflow**, select the `main` branch, enter an existing semantic-version tag such as `v0.3.0`, and set **Publish to PyPI** to true. Manual release dispatches from branches other than `main` are rejected by the release job; the PyPI publishing job also requires a manual dispatch from `main`. The workflow validates that the selected ref is a version tag and uses GitHub OIDC; only the publishing job receives `id-token: write`. The build job receives the separate permissions needed to create the GitHub Release and provenance attestation. Checkout does not persist its write-capable Git credential; the explicit `GH_TOKEN` is scoped to the GitHub Release step. No long-lived PyPI API token or GitHub secret is required. Normal tag pushes continue to publish only GitHub Releases. The GitHub Release asset upload is safe to repeat on manual reruns.
+
+
+## Reliability, logging, and continuous monitoring
+
+DNS results now include a `record_status` map (`ok`, `no_record`, `nxdomain`,
+`timeout`, `resolver_error`, or `error`). SPF/DMARC are reported as
+`null` when DNS could not be evaluated, preventing resolver outages from
+being treated as missing controls. TLS results include a `status` and
+diagnostic for certificate validation, DNS, timeout, connection, and handshake
+failures. A provider lookup that is rate-limited or incomplete is represented
+as unavailable (`null`), not as an empty result.
+
+Use `--log-format json` for one-JSON-object-per-line logs. Provider HTTP GETs
+use bounded retries for transient failures and HTTP 429 responses, honor
+`Retry-After`, and avoid logging URL query parameters that may contain API
+keys. POST webhooks remain non-retried to prevent duplicate notifications.
+
+The dashboard search now filters matching table rows as well as whole sections.
+Typosquat candidates are checked against A, AAAA, MX, and NS records; DNS
+timeouts are not interpreted as proof of non-registration.
+
+### GitHub Actions scheduled scans
+
+The repository workflow `.github/workflows/scheduled-scan.yml` supports a
+daily scheduled scan and manual dispatch. Configure the repository variable
+`BLUEOSINT_TARGET` with an authorized domain or IP. Optional provider
+credentials can be supplied as repository Actions secrets using the same
+`BLUEOSINT_*` names documented above. Reports are uploaded as workflow
+artifacts; no report is committed back into the repository.

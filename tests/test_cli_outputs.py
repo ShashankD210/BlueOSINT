@@ -1,4 +1,5 @@
 import json
+import logging
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,14 @@ from blueosint import cli
 
 
 class CliOutputTests(unittest.TestCase):
+    def test_json_log_formatter_emits_structured_record(self):
+        record = logging.LogRecord("blueosint.test", logging.WARNING, __file__,
+                                   12, "provider rate limited", (), None)
+        payload = json.loads(cli.JsonLogFormatter().format(record))
+        self.assertEqual(payload["level"], "WARNING")
+        self.assertEqual(payload["logger"], "blueosint.test")
+        self.assertEqual(payload["message"], "provider rate limited")
+
     def test_cli_writes_report_sarif_and_jsonl_history(self):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "report.json"

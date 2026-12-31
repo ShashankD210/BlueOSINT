@@ -478,11 +478,29 @@ function tryRender(text){
   }
 }
 
-document.getElementById('dashboardFilter').addEventListener('input', (event) => {
-  const query = event.target.value.toLowerCase();
+function applyDashboardFilter(query) {
+  const normalized = (query || '').trim().toLowerCase();
   document.querySelectorAll('#report section').forEach(section => {
-    section.style.display = !query || section.textContent.toLowerCase().includes(query) ? '' : 'none';
+    const rows = Array.from(section.querySelectorAll('tr'));
+    if (!normalized) {
+      section.style.display = '';
+      rows.forEach(row => { row.style.display = ''; });
+      return;
+    }
+    const heading = section.querySelector('.sec-head')?.textContent.toLowerCase() || '';
+    const headingMatches = heading.includes(normalized);
+    let rowMatches = false;
+    rows.forEach(row => {
+      const matches = headingMatches || row.textContent.toLowerCase().includes(normalized);
+      row.style.display = matches ? '' : 'none';
+      rowMatches = rowMatches || matches;
+    });
+    const textMatches = section.textContent.toLowerCase().includes(normalized);
+    section.style.display = (headingMatches || rowMatches || (!rows.length && textMatches)) ? '' : 'none';
   });
+}
+document.getElementById('dashboardFilter').addEventListener('input', (event) => {
+  applyDashboardFilter(event.target.value);
 });
 document.getElementById('exportReportBtn').addEventListener('click', () => {
   if (!currentReport) return;
