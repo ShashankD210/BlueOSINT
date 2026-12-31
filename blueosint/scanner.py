@@ -334,13 +334,26 @@ def check_github_leaks(domain, github_token, timeout=15):
 # ---------------------------------------------------------------------------
 def generate_typosquats(domain):
     """
-    Generate common typosquat permutations of a domain: adjacent-key typos,
-    character omission/duplication/transposition, and a few homoglyph/TLD
-    swaps. Returns candidate names for the caller to resolve.
+    Generate common permutations of the registrable label, not a leading
+    subdomain. A small multi-label public-suffix list handles common ccTLDs;
+    unknown suffixes use the final label as the suffix.
     """
-    if "." not in domain:
+    labels = domain.rstrip(".").lower().split(".")
+    if len(labels) < 2:
         return []
-    name, _, tld = domain.partition(".")
+    multi_label_suffixes = {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+        "co.nz", "org.nz", "com.br", "com.cn", "com.sg", "com.in", "co.in",
+        "firm.in", "net.in", "org.in", "co.jp", "ne.jp", "or.jp", "com.mx",
+        "com.tr", "com.tw", "com.hk", "com.ar", "co.za", "com.pl", "com.ua",
+    }
+    last_two = ".".join(labels[-2:])
+    suffix_label_count = 2 if last_two in multi_label_suffixes else 1
+    registrable_index = len(labels) - suffix_label_count - 1
+    if registrable_index < 0:
+        return []
+    name = labels[registrable_index]
+    suffix = ".".join(labels[registrable_index + 1:])
     candidates = set()
 
     adjacent = {
@@ -366,17 +379,14 @@ def generate_typosquats(domain):
     for i, ch in enumerate(name):
         for sub in adjacent.get(ch, ""):
             candidates.add(name[:i] + sub + name[i+1:])
-    # common TLD swaps
-    for alt_tld in ["net", "org", "co", "io", "info", "cc"]:
-        if alt_tld != tld:
-            candidates.add(name)  # placeholder, combined below
-
     candidates.discard(name)
     candidates.discard("")
-    full = {f"{c}.{tld}" for c in candidates}
-    for alt_tld in ["net", "org", "co", "io", "info", "cc"]:
-        if alt_tld != tld:
-            full.add(f"{name}.{alt_tld}")
+    full = {f"{candidate}.{suffix}" for candidate in candidates}
+    # Common TLD swaps are meaningful only for a single-label suffix.
+    if suffix.count(".") == 0:
+        for alt_tld in ("net", "org", "co", "io", "info", "cc"):
+            if alt_tld != suffix:
+                full.add(f"{name}.{alt_tld}")
     return sorted(full)
 
 
