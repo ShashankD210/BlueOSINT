@@ -215,5 +215,12 @@ The repository workflow `.github/workflows/scheduled-scan.yml` supports a
 daily scheduled scan and manual dispatch. Configure the repository variable
 `BLUEOSINT_TARGET` with an authorized domain or IP. Optional provider
 credentials can be supplied as repository Actions secrets using the same
-`BLUEOSINT_*` names documented above. Reports are uploaded as workflow
-artifacts; no report is committed back into the repository.
+`BLUEOSINT_*` names documented above. To receive change alerts, configure
+the optional `BLUEOSINT_WEBHOOK_URL` secret with an HTTPS incoming-webhook
+URL. Each run downloads the previous successful run's artifact when available,
+compares the new JSON report with that baseline, appends to the prior JSONL
+history, and sends a webhook only when new findings are detected. The first
+successful run establishes the baseline. Reports are uploaded as workflow
+artifacts and retained for 14 days; no scan output is committed to the source
+branch. If the previous artifact has expired or is unavailable, that run
+establishes a fresh baseline without comparison.
