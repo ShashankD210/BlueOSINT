@@ -146,7 +146,8 @@ def check_dns_exposure(domain):
     txt_status = record_status["TXT"]
     results["SPF_present"] = (
         any("v=spf1" in txt.lower() for txt in results["TXT"])
-        if txt_status == "ok" else None
+        if txt_status == "ok" else
+        False if txt_status in ("no_record", "nxdomain") else None
     )
 
     dmarc_records, dmarc_status = resolve_record(f"_dmarc.{domain}", "TXT")
@@ -488,14 +489,14 @@ def check_tls_certificate(domain, port=443, timeout=10):
         logging.warning("TLS connection timed out for %s:%s", domain, port)
         return {"status": "connection_timeout", "diagnostic": str(exc),
                 "hostname_covered": None}
-    except (ConnectionError, OSError) as exc:
-        logging.warning("TLS connection failed for %s:%s: %s", domain, port, exc)
-        return {"status": "connection_failed", "diagnostic": str(exc),
-                "hostname_covered": None}
     except ssl.SSLError as exc:
         logging.warning("TLS protocol/handshake failure for %s:%s: %s",
                         domain, port, exc)
         return {"status": "tls_handshake_failed", "diagnostic": str(exc),
+                "hostname_covered": None}
+    except (ConnectionError, OSError) as exc:
+        logging.warning("TLS connection failed for %s:%s: %s", domain, port, exc)
+        return {"status": "connection_failed", "diagnostic": str(exc),
                 "hostname_covered": None}
     except (KeyError, ValueError) as exc:
         logging.exception("TLS certificate data could not be parsed for %s:%s",
