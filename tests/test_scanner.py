@@ -43,6 +43,12 @@ class TLSHostnameMatchTests(unittest.TestCase):
     def test_wildcard_does_not_match_unrelated_suffix(self):
         self.assertFalse(_hostname_matches_san("example.com", ["*.com"]))
 
+    def test_wildcard_does_not_match_common_multilabel_public_suffix(self):
+        self.assertFalse(_hostname_matches_san("example.co.uk", ["*.co.uk"]))
+
+    def test_wildcard_matches_domain_below_multilabel_suffix(self):
+        self.assertTrue(_hostname_matches_san("www.example.co.uk", ["*.example.co.uk"]))
+
     def test_matching_is_case_and_trailing_dot_insensitive(self):
         self.assertTrue(_hostname_matches_san("WWW.Example.COM.", ["*.example.com"]))
 
