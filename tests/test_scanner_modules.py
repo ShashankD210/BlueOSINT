@@ -85,12 +85,31 @@ class ScannerModuleTests(unittest.TestCase):
     def test_dns_failure_is_unknown_not_missing_spf_or_dmarc(self, resolver_cls):
         import dns.resolver
         resolver = resolver_cls.return_value
-        resolver.resolve.side_effect = dns.resolver.LifetimeTimeout()
+        resolver.resolve.side_effect = dns.resolver.LifetimeTimeout(timeout=5, errors=[])
         result = scanner.check_dns_exposure("example.com")
         self.assertIsNone(result["SPF_present"])
         self.assertIsNone(result["DMARC_present"])
         self.assertEqual(result["record_status"]["A"], "timeout")
         self.assertEqual(result["record_status"]["DMARC"], "timeout")
+
+    @patch("socket.create_connection")
+    def test_tls_timeout_is_not_reported_as_hostname_mismatch(self, connect):
+        import socket
+        connect.side_effect = socket.timeout("timed out")
+        result = scanner.check_tls_certificate("example.com")
+        self.assertEqual(result["status"], "connection_timeout")
+        self.assertIsNone(result["hostname_covered"])
+
+    @patch("ssl.SSLContext.wrap_socket")
+    @patch("socket.create_connection")
+    def test_tls_certificate_validation_failure_is_distinct(self, connect, wrap):
+        import ssl
+        connect.return_value.__enter__.return_value = Mock()
+        wrap.side_effect = ssl.SSLCertVerificationError(
+            10, "certificate has expired")
+        result = scanner.check_tls_certificate("example.com")
+        self.assertEqual(result["status"], "certificate_invalid")
+        self.assertIsNone(result["hostname_covered"])
 
     def test_typosquat_generator_includes_hyphen_variants(self):
         candidates = scanner.generate_typosquats("example.com")
