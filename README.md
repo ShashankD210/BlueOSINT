@@ -206,8 +206,12 @@ use bounded retries for transient failures and HTTP 429 responses, honor
 keys. POST webhooks remain non-retried to prevent duplicate notifications.
 
 The dashboard search now filters matching table rows as well as whole sections.
-Typosquat candidates are checked against A, AAAA, MX, and NS records; DNS
-timeouts are not interpreted as proof of non-registration.
+Typosquat candidates are checked against A, AAAA, MX, and NS records. Reports
+preserve registered, NXDOMAIN, unknown (resolver-failed), and no-record
+candidate buckets so an incomplete DNS check is not presented as a clean
+result. TLS wildcard matching rejects common public suffixes such as `*.com`
+and `*.co.uk`; this conservative guard is a curated subset, not a complete
+Public Suffix List.
 
 ### GitHub Actions scheduled scans
 
