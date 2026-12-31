@@ -74,7 +74,7 @@ jobs:
           blueosint "${args[@]}"
       - name: Upload scan reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: blueosint-scheduled-scan-${{ github.run_number }}
           path: |
