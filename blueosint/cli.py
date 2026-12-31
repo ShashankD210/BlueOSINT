@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 import os
 import sys
 import time
@@ -27,7 +28,7 @@ from .risk import assess_risk
 from .sarif import write_sarif
 
 
-class JsonLogFormatter(__import__("logging").Formatter):
+class JsonLogFormatter(logging.Formatter):
     """One JSON object per log event for log aggregation systems."""
     def format(self, record):
         import logging
@@ -68,7 +69,6 @@ def main():
     parser.add_argument("--log-format", choices=("text", "json"), default="text",
                         help="Log format (default: text; json for structured log ingestion)")
     args = parser.parse_args()
-    import logging
     handler = logging.StreamHandler()
     if args.log_format == "json":
         handler.setFormatter(JsonLogFormatter())
