@@ -1,6 +1,6 @@
 import unittest
 
-from blueosint.scanner import parse_target
+from blueosint.scanner import _hostname_matches_san, parse_target
 
 
 class ParseTargetTests(unittest.TestCase):
@@ -24,6 +24,27 @@ class ParseTargetTests(unittest.TestCase):
             with self.subTest(target=target):
                 with self.assertRaises(ValueError):
                     parse_target(target)
+
+
+
+class TLSHostnameMatchTests(unittest.TestCase):
+    def test_exact_san_matches(self):
+        self.assertTrue(_hostname_matches_san("example.com", ["example.com"]))
+
+    def test_wildcard_matches_exactly_one_subdomain_label(self):
+        self.assertTrue(_hostname_matches_san("www.example.com", ["*.example.com"]))
+
+    def test_wildcard_does_not_match_apex_domain(self):
+        self.assertFalse(_hostname_matches_san("example.com", ["*.example.com"]))
+
+    def test_wildcard_does_not_match_multiple_labels(self):
+        self.assertFalse(_hostname_matches_san("a.b.example.com", ["*.example.com"]))
+
+    def test_wildcard_does_not_match_unrelated_suffix(self):
+        self.assertFalse(_hostname_matches_san("example.com", ["*.com"]))
+
+    def test_matching_is_case_and_trailing_dot_insensitive(self):
+        self.assertTrue(_hostname_matches_san("WWW.Example.COM.", ["*.example.com"]))
 
 
 if __name__ == "__main__":
