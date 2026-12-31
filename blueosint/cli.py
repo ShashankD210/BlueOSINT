@@ -15,7 +15,7 @@ from .scanner import (
     check_whois,
     check_shodan_exposure,
     check_github_leaks,
-    check_typosquats,
+    check_typosquats_detailed,
     check_tls_certificate,
     check_wayback_history,
     check_ip_reputation,
@@ -134,8 +134,11 @@ def main():
         print()
 
     if args.typosquat and target_kind == "domain":
-        report["typosquats"] = check_typosquats(target)
-        print(f"    -> {len(report['typosquats'])} registered typosquat candidate(s)\n")
+        report["typosquat_scan"] = check_typosquats_detailed(target)
+        report["typosquats"] = report["typosquat_scan"]["registered"]
+        scan = report["typosquat_scan"]
+        print(f"    -> {len(scan['registered'])} registered candidate(s), "
+              f"{len(scan['unknown'])} unknown, {len(scan['no_records'])} with no records\n")
 
     if args.tls_check:
         report["tls"] = check_tls_certificate(target)
