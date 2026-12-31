@@ -81,7 +81,7 @@ class ScannerModuleTests(unittest.TestCase):
         self.assertEqual(result["malicious_votes"], 2)
 
 
-    @patch("blueosint.scanner.dns.resolver.Resolver")
+    @patch("dns.resolver.Resolver")
     def test_dns_failure_is_unknown_not_missing_spf_or_dmarc(self, resolver_cls):
         import dns.resolver
         resolver = resolver_cls.return_value
